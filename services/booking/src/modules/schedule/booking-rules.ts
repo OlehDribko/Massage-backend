@@ -19,13 +19,12 @@ export type BookingRules = {
   /**
    * Lead time in WORKING minutes (working intervals of the schedule minus
    * closed dates and calendar blocks; nights, days off and other clients'
-   * bookings do not count, src/modules/schedule/working-time.ts):
-   * - a new start (booking or rescheduling) is allowed when at least this much
-   *   working time lies between now and it (inclusive);
-   * - an existing booking may be rescheduled while strictly more than this
-   *   remains between now and its current start.
-   * Agreed with the owner on 2026-11-30 (2 working hours), replacing the
-   * earlier 12 h of calendar time for both rules.
+   * bookings do not count, src/modules/schedule/working-time.ts). One rule
+   * for booking and rescheduling: a start (a new one, or the current start
+   * of a booking to be moved) is allowed when at least this much working
+   * time lies between now and it; exactly this much is enough.
+   * Agreed with the owner on 2026-11-30 (2 working hours, the same rule for
+   * both actions), replacing the earlier 12 h of calendar time.
    */
   minLeadWorkingMinutes: number;
   /** Starts allowed up to the end of the local day `today + horizonDays`. */

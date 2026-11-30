@@ -170,46 +170,75 @@ describe("daylight saving time (real elapsed minutes)", () => {
   });
 });
 
-describe("rescheduling: allowed while strictly more than 120 working minutes remain", () => {
+describe("rescheduling: the same rule as a new booking (at least 120 working minutes, inclusive limit)", () => {
   const daily = working();
 
-  it("booking Tuesday 09:00 → until Monday 17:00 (exclusive)", () => {
+  it("booking Tuesday 11:00 → limit Tuesday 09:00: still possible at 09:00 (and Monday 20:00), not at 09:01", () => {
+    const start = local("2027-03-02", "11:00");
+    const until = rescheduleUntil(start, daily, LEAD);
+    expect(paris(until)).toBe("Tue 02, 09:00");
+    expect(rescheduleAllowed(start, local("2027-03-02", "09:00"), RULES, daily)).toBe(true);
+    expect(rescheduleAllowed(start, local("2027-03-02", "09:01"), RULES, daily)).toBe(false);
+    expect(rescheduleAllowed(start, local("2027-03-01", "20:00"), RULES, daily)).toBe(true);
+    expect(rescheduleAllowed(start, local("2027-03-02", "03:00"), RULES, daily)).toBe(true);
+  });
+
+  it("booking Tuesday 09:00 → limit Monday 17:00 (inclusive)", () => {
     const start = local("2027-03-02", "09:00");
     const until = rescheduleUntil(start, daily, LEAD);
     expect(paris(until)).toBe("Mon 01, 17:00");
-    expect(rescheduleAllowed(start, new Date(until.getTime() - 1), RULES, daily)).toBe(true);
-    expect(rescheduleAllowed(start, until, RULES, daily)).toBe(false);
+    expect(rescheduleAllowed(start, until, RULES, daily)).toBe(true);
+    expect(rescheduleAllowed(start, new Date(until.getTime() + 1), RULES, daily)).toBe(false);
     expect(workingMinutesBetween(until, start, daily)).toBe(120);
   });
 
-  it("booking Tuesday 11:00: exactly 120 remain from Monday 19:00 through the night, so the limit is Monday 19:00", () => {
-    const start = local("2027-03-02", "11:00");
-    expect(paris(rescheduleUntil(start, daily, LEAD))).toBe("Mon 01, 19:00");
-    expect(rescheduleAllowed(start, local("2027-03-01", "18:59"), RULES, daily)).toBe(true);
-    expect(rescheduleAllowed(start, local("2027-03-01", "19:00"), RULES, daily)).toBe(false);
-    expect(rescheduleAllowed(start, local("2027-03-02", "03:00"), RULES, daily)).toBe(false);
+  it("booking Tuesday 13:00 → limit Tuesday 11:00", () => {
+    expect(paris(rescheduleUntil(local("2027-03-02", "13:00"), daily, LEAD))).toBe("Tue 02, 11:00");
   });
 
-  it("with a block 09:00–12:00 on Tuesday, booking Tuesday 13:30 → until Monday 18:30", () => {
+  it("with a block 09:00–12:00 on Tuesday, booking Tuesday 13:30 → limit Monday 18:30", () => {
     const blocked = working({ blocks: [{ startsAt: local("2027-03-02", "09:00"), endsAt: local("2027-03-02", "12:00") }] });
     expect(paris(rescheduleUntil(local("2027-03-02", "13:30"), blocked, LEAD))).toBe("Mon 01, 18:30");
   });
 
-  it("gap in the schedule (09–13, 15–19): booking 16:00 → until 12:00 the same day", () => {
+  it("gap in the schedule (09–13, 15–19): booking 16:00 → limit 12:00; booking 17:00 → limit 15:00 (start of the stretch)", () => {
     const split = working({ weekly: everyDay(iv("09:00", "13:00"), iv("15:00", "19:00")) });
     expect(paris(rescheduleUntil(local("2027-03-02", "16:00"), split, LEAD))).toBe("Tue 02, 12:00");
+    expect(paris(rescheduleUntil(local("2027-03-02", "17:00"), split, LEAD))).toBe("Tue 02, 15:00");
   });
 
-  it("agrees with workingMinutesBetween > 120 at every minute of two days", () => {
-    const split = working({
-      weekly: everyDay(iv("09:00", "13:00"), iv("15:00", "19:00")),
-      blocks: [{ startsAt: local("2027-03-02", "10:00"), endsAt: local("2027-03-02", "10:45") }],
+  it("at every minute: rescheduling allowed ⇔ now <= rescheduleUntil ⇔ a new booking at that start passes too_soon", () => {
+    // Monday–Saturday 09–13 and 15–19, Sunday off, a block on Tuesday 10:00–10:45; nights in between.
+    const calendar = working({
+      from: "2027-02-20",
+      to: "2027-03-20",
+      weekly: [1, 2, 3, 4, 5, 6].flatMap((weekday) => [
+        { weekday, ...iv("09:00", "13:00") },
+        { weekday, ...iv("15:00", "19:00") },
+      ]),
+      blocks: [{ startsAt: local("2027-03-09", "10:00"), endsAt: local("2027-03-09", "10:45") }],
     });
-    for (const startTime of ["09:00", "10:45", "11:00", "15:00", "16:30"]) {
-      const start = local("2027-03-02", startTime);
-      for (let t = local("2027-02-28", "12:00").getTime(); t < start.getTime(); t += 60_000) {
+    // 2027-03-06 is a Saturday, 03-07 the Sunday off.
+    const starts = [
+      local("2027-03-08", "09:00"),
+      local("2027-03-08", "10:00"),
+      local("2027-03-08", "11:00"),
+      local("2027-03-08", "15:00"),
+      local("2027-03-08", "16:30"),
+      local("2027-03-09", "09:00"),
+      local("2027-03-09", "11:00"),
+      local("2027-03-09", "11:45"),
+      local("2027-03-09", "15:30"),
+    ];
+    for (const start of starts) {
+      const until = rescheduleUntil(start, calendar, LEAD);
+      for (let t = local("2027-03-06", "00:00").getTime(); t <= start.getTime(); t += 60_000) {
         const now = new Date(t);
-        expect(rescheduleAllowed(start, now, RULES, split)).toBe(workingMinutesBetween(now, start, split) > 120);
+        const allowed = rescheduleAllowed(start, now, RULES, calendar);
+        expect(now.getTime() <= until.getTime()).toBe(allowed);
+        // What checkStart and the offered slots use for too_soon.
+        expect(bookingWindow(now, RULES, calendar).earliestStart.getTime() <= start.getTime()).toBe(allowed);
+        expect(workingMinutesBetween(now, start, calendar) >= LEAD).toBe(allowed);
       }
     }
   });

@@ -11,7 +11,7 @@ import {
   loadWeekly,
 } from "./schedule.repository.js";
 import { bookingWindow, daySlots, windowDates, type Slot } from "./slots.js";
-import { buildWorkingTime, type WorkingTime } from "./working-time.js";
+import { buildWorkingTime, leadTimeMet, type WorkingTime } from "./working-time.js";
 import {
   addDays,
   daysBetween,
@@ -73,8 +73,10 @@ export const checkStart = async (
     rules,
   }: { startsAt: Date; durationMinutes: number; excludeBookingId?: string; now: Date; rules: BookingRules },
 ): Promise<StartCheck> => {
-  const window = bookingWindow(now, rules, await loadWindowWorkingTime(tx, now, rules));
-  if (startsAt.getTime() < window.earliestStart.getTime()) {
+  const working = await loadWindowWorkingTime(tx, now, rules);
+  const window = bookingWindow(now, rules, working);
+  // The same predicate as rescheduleAllowed (bookings/booking.rules.ts).
+  if (!leadTimeMet(now, startsAt, working, rules.minLeadWorkingMinutes)) {
     return { ok: false, reason: "too_soon" };
   }
   if (startsAt.getTime() >= window.horizonEnd.getTime()) {

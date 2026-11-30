@@ -156,10 +156,10 @@ describe("existing booking rules", () => {
   const minus = (ms: number) => new Date(start.getTime() - ms);
   const H2 = 2 * 3_600_000;
 
-  it("rescheduling needs strictly more than 2 working hours; exactly 2 is too late (continuous working time)", () => {
+  it("rescheduling needs at least 2 working hours, like a new booking; exactly 2 is enough (continuous working time)", () => {
     const working = continuous(new Date("2027-03-01T00:00:00Z"));
     expect(rescheduleAllowed(start, minus(H2 + 1), RULES, working)).toBe(true);
-    expect(rescheduleAllowed(start, minus(H2), RULES, working)).toBe(false);
+    expect(rescheduleAllowed(start, minus(H2), RULES, working)).toBe(true);
     expect(rescheduleAllowed(start, minus(H2 - 1), RULES, working)).toBe(false);
   });
 

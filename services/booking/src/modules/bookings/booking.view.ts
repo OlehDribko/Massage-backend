@@ -1,7 +1,7 @@
 import type { AdminNotificationStatus, ClientNotificationStatus } from "../../notifications/status.js";
 import type { BookingRules } from "../schedule/booking-rules.js";
 import type { WorkingTime } from "../schedule/working-time.js";
-import { cancellationAllowed, phaseOf, rescheduleDeadline, type BookingPhase } from "./booking.rules.js";
+import { cancellationAllowed, phaseOf, rescheduleAllowed, rescheduleDeadline, type BookingPhase } from "./booking.rules.js";
 import type { BookingWithClient } from "./booking.service.js";
 
 type TimeRange = { startsAt: string; endsAt: string };
@@ -32,11 +32,13 @@ type BookingViewBase = {
 
 export type ClientBookingView = BookingViewBase & {
   /**
-   * Time limits of the client's own actions (ISO, UTC), both exclusive: an
-   * action is possible while now < the limit. rescheduleUntil = the moment
-   * from which no more than two working hours (BookingRules
-   * minLeadWorkingMinutes, current schedule) remain before the start;
-   * cancelUntil = startsAt. Both null for a cancelled booking. Informational: allowedActions and the server
+   * Time limits of the client's own actions (ISO, UTC):
+   * - rescheduleUntil, INCLUSIVE: rescheduling is possible while now <=
+   *   it; the last moment at which the current start could still be booked
+   *   as a new one (two working hours, BookingRules minLeadWorkingMinutes,
+   *   current schedule);
+   * - cancelUntil = startsAt, EXCLUSIVE: cancelling is possible while now < it.
+   * Both null for a cancelled booking. Informational: allowedActions and the server
    * decide.
    */
   deadlines: { rescheduleUntil: string | null; cancelUntil: string | null };
@@ -126,7 +128,7 @@ export const toClientBookingView = (
   const rescheduleUntil = rescheduleDeadline(booking.startsAt, rules, working);
   return {
     ...base,
-    allowedActions: { ...base.allowedActions, reschedule: now.getTime() < rescheduleUntil.getTime() },
+    allowedActions: { ...base.allowedActions, reschedule: rescheduleAllowed(booking.startsAt, now, rules, working) },
     deadlines: { rescheduleUntil: rescheduleUntil.toISOString(), cancelUntil: booking.startsAt.toISOString() },
     notification,
   };

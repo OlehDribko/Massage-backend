@@ -646,26 +646,32 @@ describe("rescheduling", () => {
     expect(blocker).not.toBe(id);
   });
 
-  it("allowed only while strictly more than 2 working hours remain; the new start also needs 2 working hours", async () => {
+  it("allowed while at least 2 working hours remain, the same rule as a new booking; the limit is inclusive", async () => {
     const serviceId = await createService();
     await setWeekly();
     const startsAt = paris("2027-03-02", "19:00");
     const id = bookingIdOf(await book(users.clientA, serviceId, startsAt));
-    // 14:00–19:00 is working time: the limit is 17:00, exact, in the client view.
+    // 14:00–19:00 is working time: the last moment is 17:00, exact, in the client view.
     const limit = paris("2027-03-02", "17:00");
     const own = await request(stack.app).get(`/api/bookings/${id}`).set(bearer(users.clientA));
     expect(own.body).toMatchObject({ booking: { deadlines: { rescheduleUntil: limit, cancelUntil: startsAt }, allowedActions: { reschedule: true } } });
 
-    stack.setNow(limit);
-    const exactly = await reschedule(users.clientA, id, paris("2027-03-03", "10:00"));
-    expect(exactly.status).toBe(409);
-    expect(exactly.body).toMatchObject({ code: "RESCHEDULE_WINDOW_CLOSED" });
+    // One minute after the limit: closed, and a new booking at 19:00 would be too soon as well.
+    stack.setNow(new Date(Date.parse(limit) + 60_000).toISOString());
+    const late = await reschedule(users.clientA, id, paris("2027-03-03", "10:00"));
+    expect(late.status).toBe(409);
+    expect(late.body).toMatchObject({ code: "RESCHEDULE_WINDOW_CLOSED" });
     expect((await request(stack.app).get(`/api/bookings/${id}`).set(bearer(users.clientA))).body).toMatchObject({
       booking: { deadlines: { rescheduleUntil: limit }, allowedActions: { reschedule: false, cancel: true } },
     });
+    expect((await book(users.clientB, serviceId, paris("2027-03-02", "19:00"))).body).toMatchObject({ reason: "too_soon" });
 
-    stack.setNow(new Date(Date.parse(limit) - 60_000).toISOString());
-    // 16:59: the earliest new start is 18:59, so 18:00 is too soon.
+    // Exactly at the limit: still allowed (like a new booking with exactly 120 working minutes).
+    stack.setNow(limit);
+    expect((await request(stack.app).get(`/api/bookings/${id}`).set(bearer(users.clientA))).body).toMatchObject({
+      booking: { allowedActions: { reschedule: true } },
+    });
+    // 17:00: the earliest new start is 19:00, so 18:00 is too soon.
     const tooSoonTarget = await reschedule(users.clientA, id, paris("2027-03-02", "18:00"));
     expect(tooSoonTarget.body).toMatchObject({ code: "SLOT_UNAVAILABLE", reason: "too_soon" });
     expect((await reschedule(users.clientA, id, paris("2027-03-03", "10:00"))).status).toBe(200);
@@ -680,14 +686,14 @@ describe("rescheduling", () => {
         (await request(stack.app).get(`/api/bookings/${id}`).set(bearer(users.clientA))).body,
       ).booking.deadlines.rescheduleUntil;
     expect(await deadline()).toBe(paris("2027-03-02", "11:00"));
-    // A block 10:00–12:00 takes that time away: 09:00–10:00 + 12:00–13:00 are the last 2 h, so the limit is Monday 21:00.
+    // A block 10:00–12:00 takes that time away: 12:00–13:00 + 09:00–10:00 are the last 2 h, so the limit is Tuesday 09:00.
     const blocked = await request(stack.app)
       .post("/api/admin/schedule/blocks")
       .set(asAdmin())
       .set("Idempotency-Key", "block-lead-0001")
       .send({ title: "Formation", start: "2027-03-02T10:00", end: "2027-03-02T12:00" });
     expect(blocked.status).toBe(201);
-    expect(await deadline()).toBe(paris("2027-03-01", "21:00"));
+    expect(await deadline()).toBe(paris("2027-03-02", "09:00"));
   });
 
   it("a cancelled booking cannot be moved", async () => {

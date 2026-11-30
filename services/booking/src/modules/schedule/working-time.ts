@@ -133,39 +133,41 @@ export const earliestStart = (now: Date, working: WorkingTime, minutes: number):
 };
 
 /**
- * The exclusive limit of rescheduling a booking starting at `startsAt`: it
- * may be moved while now < this moment, i.e. while strictly more than
- * `minutes` of working time remain before the start. Going back from the
- * start, `minutes` of working time are counted; if they end exactly at the
- * beginning of a working stretch, the limit is the end of the previous
- * stretch (in between exactly `minutes` remain, which is not more).
+ * The lead-time rule, the one predicate for both a new booking and
+ * rescheduling: a start is far enough from now when at least `minutes` of
+ * working time lie between them (exactly `minutes` is enough), i.e.
+ * earliestStart(now) <= startsAt.
+ */
+export const leadTimeMet = (now: Date, startsAt: Date, working: WorkingTime, minutes: number): boolean => {
+  const earliest = earliestStart(now, working, minutes);
+  return earliest !== null && earliest.getTime() <= startsAt.getTime();
+};
+
+/**
+ * The last moment (inclusive) at which a start `startsAt` still meets the
+ * lead-time rule: `minutes` of working time counted back from the start;
+ * where the count ends is the limit, also when it ends exactly at the
+ * beginning of a working stretch. For every now:
+ * now <= rescheduleUntil ⇔ leadTimeMet(now, startsAt).
  *
- * When the known working time before the start holds no more than
- * `minutes`, the limit is `working.from` (already past for every caller,
- * which loads its working time from before now).
+ * When the known working time before the start holds less than `minutes`,
+ * the limit is `working.from` (before every caller's now: callers load
+ * their working time from days before now).
  */
 export const rescheduleUntil = (startsAt: Date, working: WorkingTime, minutes: number): Date => {
   const limit = startsAt.getTime();
   let needed = minutes * MINUTE_MS;
-  let reached = false;
   for (let index = working.segments.length - 1; index >= 0; index -= 1) {
     const segment = working.segments[index];
     if (segment === undefined || segment.start >= limit) {
       continue;
     }
     const end = Math.min(segment.end, limit);
-    if (reached) {
-      // The first working moment before the point where `minutes` were counted.
-      return new Date(end);
-    }
     const length = end - segment.start;
-    if (length > needed) {
+    if (length >= needed) {
       return new Date(end - needed);
     }
     needed -= length;
-    if (needed === 0) {
-      reached = true;
-    }
   }
   return working.from;
 };

@@ -201,7 +201,7 @@ export const createBookingService = ({
       const current = now();
       const working = await loadWorkingTime(tx, { ...rescheduleRange(current, [booking.startsAt], rules), timeZone: rules.timeZone });
       if (!rescheduleAllowed(booking.startsAt, current, rules, working)) {
-        throw new AppError(409, "A booking can be moved only while more than 2 working hours remain before it", {
+        throw new AppError(409, "A booking can be moved only while at least 2 working hours remain before it", {
           code: "RESCHEDULE_WINDOW_CLOSED",
         });
       }
