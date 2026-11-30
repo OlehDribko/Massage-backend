@@ -27,7 +27,13 @@ const block = (date: string, from: string, to: string): OccupiedTime => ({
 const hhmm = (instant: Date): string =>
   new Intl.DateTimeFormat("en-GB", { timeZone: PARIS, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(instant);
 
-const WINDOW = bookingWindow(new Date("2027-03-01T06:00:00Z"), RULES);
+// Lead time out of the way: continuous working time from now (the lead rule is in working-time.test.ts).
+const NOW = new Date("2027-03-01T06:00:00Z");
+const WINDOW = bookingWindow(NOW, RULES, {
+  from: NOW,
+  to: new Date(NOW.getTime() + 60 * 86_400_000),
+  segments: [{ start: NOW.getTime(), end: NOW.getTime() + 60 * 86_400_000 }],
+});
 const slotsOf = (date: string, durationMinutes: number, taken: OccupiedTime[], intervals = [iv("09:00", "20:30")]) =>
   daySlots({ date, intervals, durationMinutes, occupied: taken, window: WINDOW, rules: RULES }).map((slot) => hhmm(slot.startsAt));
 

@@ -230,7 +230,8 @@ describe("contact snapshot of a booking", () => {
     const view = z.object({ booking: z.record(z.string(), z.unknown()) }).parse(body).booking;
     expect(view).not.toHaveProperty("client");
     expect(view.deadlines).toEqual({
-      rescheduleUntil: new Date(Date.parse(startsAt) - 12 * 3_600_000).toISOString(),
+      // Two working hours before it (09:00–20:00 daily): Tuesday 09:00–10:00 and Monday 19:00–20:00.
+      rescheduleUntil: paris("2027-03-01", "19:00"),
       cancelUntil: startsAt,
     });
 

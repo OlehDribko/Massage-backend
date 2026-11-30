@@ -290,8 +290,10 @@ describe("POST /api/bookings with emulator tokens (the real Firebase adapter)", 
   // Tuesday 09:00–21:00 schedule, so the slot never depends on today's date or
   // on the default schedule. Token checks are still the Admin SDK's against
   // the emulator, on real time (the injected clock is the booking calendar's).
+  // Tuesday is the only working day, so the start is at 12:00: the lead rule
+  // needs at least 2 working hours before it, counted from 09:00 (3 h here).
   const CLOCK = new Date("2027-03-01T06:00:00Z");
-  const STARTS_AT = localDateTimeToInstant("2027-03-02", 10 * 60, "Europe/Paris").toISOString();
+  const STARTS_AT = localDateTimeToInstant("2027-03-02", 12 * 60, "Europe/Paris").toISOString();
   let bookingApp: Express;
   let serviceId: string;
 

@@ -67,8 +67,9 @@ describe("default weekly schedule", () => {
     expect(tuesday[0]).toBe(paris("2027-03-02", "09:00"));
     expect(tuesday.at(-1)).toBe(paris("2027-03-02", "19:00"));
     expect(await slotsOn("2027-03-07")).toEqual(tuesday.map((startsAt) => new Date(Date.parse(startsAt) + 5 * 86_400_000).toISOString()));
-    // Today: only starts at least 12 hours from now (07:00 + 12 h = 19:00).
-    expect(await slotsOn("2027-03-01")).toEqual([paris("2027-03-01", "19:00")]);
+    // Today: only starts with at least 2 working hours before them (now 07:00, work from 09:00 → 11:00).
+    expect(await slotsOn("2027-03-01")).toEqual(tuesday.slice(8).map((startsAt) => new Date(Date.parse(startsAt) - 86_400_000).toISOString()));
+    expect((await slotsOn("2027-03-01"))[0]).toBe(paris("2027-03-01", "11:00"));
   });
 
   it("the admin closes a date and opens it again; other dates stay open", async () => {

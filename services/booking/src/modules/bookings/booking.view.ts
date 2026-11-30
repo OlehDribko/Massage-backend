@@ -1,7 +1,7 @@
 import type { AdminNotificationStatus, ClientNotificationStatus } from "../../notifications/status.js";
 import type { BookingRules } from "../schedule/booking-rules.js";
-import { minutesToMs } from "../schedule/zoned-time.js";
-import { cancellationAllowed, phaseOf, rescheduleAllowed, type BookingPhase } from "./booking.rules.js";
+import type { WorkingTime } from "../schedule/working-time.js";
+import { cancellationAllowed, phaseOf, rescheduleAllowed, rescheduleDeadline, type BookingPhase } from "./booking.rules.js";
 import type { BookingWithClient } from "./booking.service.js";
 
 type TimeRange = { startsAt: string; endsAt: string };
@@ -32,10 +32,13 @@ type BookingViewBase = {
 
 export type ClientBookingView = BookingViewBase & {
   /**
-   * Time limits of the client's own actions (ISO, UTC), both exclusive: an
-   * action is possible while now < the limit. rescheduleUntil = startsAt −
-   * the reschedule cutoff (BookingRules); cancelUntil = startsAt. Both null
-   * for a cancelled booking. Informational: allowedActions and the server
+   * Time limits of the client's own actions (ISO, UTC):
+   * - rescheduleUntil, INCLUSIVE: rescheduling is possible while now <=
+   *   it; the last moment at which the current start could still be booked
+   *   as a new one (two working hours, BookingRules minLeadWorkingMinutes,
+   *   current schedule);
+   * - cancelUntil = startsAt, EXCLUSIVE: cancelling is possible while now < it.
+   * Both null for a cancelled booking. Informational: allowedActions and the server
    * decide.
    */
   deadlines: { rescheduleUntil: string | null; cancelUntil: string | null };
@@ -58,6 +61,7 @@ export type AdminBookingView = BookingViewBase & {
   notifications: AdminNotificationStatus[];
 };
 
+/** Base view; allowedActions.reschedule is set by the client view (the admin never reschedules). */
 const toBaseView = (booking: BookingWithClient, now: Date, rules: BookingRules): BookingViewBase => {
   const active = booking.status === "confirmed";
   const history: BookingHistoryEntry[] = [
@@ -95,7 +99,7 @@ const toBaseView = (booking: BookingWithClient, now: Date, rules: BookingRules):
         ? { by: booking.cancelledBy, at: booking.cancelledAt.toISOString(), reason: booking.cancellationReason }
         : null,
     allowedActions: {
-      reschedule: active && rescheduleAllowed(booking.startsAt, now, rules),
+      reschedule: false,
       cancel: active && cancellationAllowed(booking.startsAt, now),
     },
     history,
@@ -103,22 +107,32 @@ const toBaseView = (booking: BookingWithClient, now: Date, rules: BookingRules):
   };
 };
 
+/**
+ * `working` must cover rescheduleRange(now, [startsAt of the confirmed
+ * bookings shown]); null only when no confirmed booking is shown.
+ */
 export const toClientBookingView = (
   booking: BookingWithClient,
   now: Date,
   rules: BookingRules,
+  working: WorkingTime | null,
   notification: ClientNotificationStatus | null = null,
-): ClientBookingView => ({
-  ...toBaseView(booking, now, rules),
-  deadlines:
-    booking.status === "cancelled"
-      ? { rescheduleUntil: null, cancelUntil: null }
-      : {
-          rescheduleUntil: new Date(booking.startsAt.getTime() - minutesToMs(rules.rescheduleCutoffMinutes)).toISOString(),
-          cancelUntil: booking.startsAt.toISOString(),
-        },
-  notification,
-});
+): ClientBookingView => {
+  const base = toBaseView(booking, now, rules);
+  if (booking.status === "cancelled") {
+    return { ...base, deadlines: { rescheduleUntil: null, cancelUntil: null }, notification };
+  }
+  if (working === null) {
+    throw new Error("working time is required for a confirmed booking");
+  }
+  const rescheduleUntil = rescheduleDeadline(booking.startsAt, rules, working);
+  return {
+    ...base,
+    allowedActions: { ...base.allowedActions, reschedule: rescheduleAllowed(booking.startsAt, now, rules, working) },
+    deadlines: { rescheduleUntil: rescheduleUntil.toISOString(), cancelUntil: booking.startsAt.toISOString() },
+    notification,
+  };
+};
 
 /**
  * Contacts shown to the admin: the booking's snapshot. A booking without any

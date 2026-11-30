@@ -9,6 +9,7 @@ import {
   type MinuteInterval,
   type OccupiedTime,
 } from "../src/modules/schedule/slots.js";
+import type { WorkingTime } from "../src/modules/schedule/working-time.js";
 import { localDateTimeToInstant } from "../src/modules/schedule/zoned-time.js";
 
 const PARIS = "Europe/Paris";
@@ -32,9 +33,21 @@ const localStarts = (_date: string, slots: { startsAt: Date }[]): string[] =>
     new Intl.DateTimeFormat("en-GB", { timeZone: PARIS, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(slot.startsAt),
   );
 
+/**
+ * Working time without gaps from `now` for 60 days: the lead (2 working
+ * hours) is then exactly 2 h, enough for the grid tests here. The working
+ * time rules themselves are in working-time.test.ts.
+ */
+const continuous = (now: Date): WorkingTime => ({
+  from: now,
+  to: new Date(now.getTime() + 60 * 86_400_000),
+  segments: [{ start: now.getTime(), end: now.getTime() + 60 * 86_400_000 }],
+});
+const windowAt = (now: Date, rules = RULES) => bookingWindow(now, rules, continuous(now));
+
 // "now" far enough before the dates used so lead time and horizon do not interfere.
 const NOW = new Date("2027-03-01T06:00:00Z");
-const WINDOW = bookingWindow(NOW, RULES);
+const WINDOW = windowAt(NOW);
 const slotsOf = (date: string, intervals: MinuteInterval[], durationMinutes: number, taken: OccupiedTime[] = []) =>
   localStarts(date, daySlots({ date, intervals, durationMinutes, occupied: taken, window: WINDOW, rules: RULES }));
 
@@ -104,30 +117,30 @@ describe("possible starts (15-minute grid, session fits the interval, latest sta
   });
 
   it("handles daylight saving days with real offsets", () => {
-    const spring = daySlots({ date: "2027-03-28", intervals: [iv("09:00", "10:00")], durationMinutes: 60, occupied: [], window: bookingWindow(new Date("2027-03-20T00:00:00Z"), RULES), rules: RULES });
+    const spring = daySlots({ date: "2027-03-28", intervals: [iv("09:00", "10:00")], durationMinutes: 60, occupied: [], window: windowAt(new Date("2027-03-20T00:00:00Z")), rules: RULES });
     expect(spring.map((slot) => slot.startsAt.toISOString())).toEqual(["2027-03-28T07:00:00.000Z"]);
-    const autumn = daySlots({ date: "2027-10-31", intervals: [iv("09:00", "10:00")], durationMinutes: 60, occupied: [], window: bookingWindow(new Date("2027-10-20T00:00:00Z"), RULES), rules: RULES });
+    const autumn = daySlots({ date: "2027-10-31", intervals: [iv("09:00", "10:00")], durationMinutes: 60, occupied: [], window: windowAt(new Date("2027-10-20T00:00:00Z")), rules: RULES });
     expect(autumn.map((slot) => slot.startsAt.toISOString())).toEqual(["2027-10-31T08:00:00.000Z"]);
     // An interval over the spring gap (01:00–04:00 local) lasts 2 real hours.
-    const gap = daySlots({ date: "2027-03-28", intervals: [iv("01:00", "04:00")], durationMinutes: 60, occupied: [], window: bookingWindow(new Date("2027-03-20T00:00:00Z"), { ...RULES, slotStepMinutes: 60 }), rules: { ...RULES, slotStepMinutes: 60 } });
+    const gap = daySlots({ date: "2027-03-28", intervals: [iv("01:00", "04:00")], durationMinutes: 60, occupied: [], window: windowAt(new Date("2027-03-20T00:00:00Z"), { ...RULES, slotStepMinutes: 60 }), rules: { ...RULES, slotStepMinutes: 60 } });
     expect(gap.map((slot) => slot.startsAt.toISOString())).toEqual(["2027-03-28T00:00:00.000Z", "2027-03-28T01:00:00.000Z"]);
   });
 });
 
-describe("minimum lead time (12 h) and horizon (end of local day today + 45)", () => {
-  it("a start exactly 12 h from now is allowed; one minute earlier is not", () => {
-    const now = new Date("2027-03-02T06:00:00Z"); // 07:00 Paris
-    const window = bookingWindow(now, RULES);
+describe("minimum lead time and horizon (end of local day today + 45)", () => {
+  it("the earliest start is inclusive: a start exactly at it is offered; one minute later it is not", () => {
+    const now = new Date("2027-03-02T16:00:00Z"); // 17:00 Paris; continuous working time → lead = 2 h
+    const window = windowAt(now);
     expect(window.earliestStart.toISOString()).toBe("2027-03-02T18:00:00.000Z"); // 19:00 Paris
     const starts = daySlots({ date: "2027-03-02", intervals: [iv("18:30", "21:00")], durationMinutes: 60, occupied: [], window, rules: RULES });
     expect(localStarts("2027-03-02", starts)).toEqual(["19:00"]);
-    const later = bookingWindow(new Date(now.getTime() + 60_000), RULES);
+    const later = windowAt(new Date(now.getTime() + 60_000));
     expect(daySlots({ date: "2027-03-02", intervals: [iv("18:30", "21:00")], durationMinutes: 60, occupied: [], window: later, rules: RULES })).toEqual([]);
   });
 
   it("allows starts until the end of the local day today + 45, never the day after", () => {
     const now = new Date("2027-03-01T22:30:00Z"); // 23:30 Paris on 03-01
-    const window = bookingWindow(now, RULES);
+    const window = windowAt(now);
     expect(window.today).toBe("2027-03-01");
     expect(window.lastDate).toBe("2027-04-15");
     expect(window.horizonEnd.toISOString()).toBe(local("2027-04-16", "00:00").toISOString());
@@ -141,12 +154,13 @@ describe("minimum lead time (12 h) and horizon (end of local day today + 45)", (
 describe("existing booking rules", () => {
   const start = new Date("2027-03-10T09:00:00Z");
   const minus = (ms: number) => new Date(start.getTime() - ms);
-  const H12 = 12 * 3_600_000;
+  const H2 = 2 * 3_600_000;
 
-  it("rescheduling needs strictly more than 12 h; exactly 12 h is too late", () => {
-    expect(rescheduleAllowed(start, minus(H12 + 1), RULES)).toBe(true);
-    expect(rescheduleAllowed(start, minus(H12), RULES)).toBe(false);
-    expect(rescheduleAllowed(start, minus(H12 - 1), RULES)).toBe(false);
+  it("rescheduling needs at least 2 working hours, like a new booking; exactly 2 is enough (continuous working time)", () => {
+    const working = continuous(new Date("2027-03-01T00:00:00Z"));
+    expect(rescheduleAllowed(start, minus(H2 + 1), RULES, working)).toBe(true);
+    expect(rescheduleAllowed(start, minus(H2), RULES, working)).toBe(true);
+    expect(rescheduleAllowed(start, minus(H2 - 1), RULES, working)).toBe(false);
   });
 
   it("cancelling is allowed until the start, even a minute before, never from the start on", () => {
