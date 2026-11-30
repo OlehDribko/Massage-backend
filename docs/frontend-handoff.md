@@ -124,7 +124,7 @@ marketingAvailable відомий лише з завантаженого про�
   subscribed=false & pendingConfirmation=false → «не підписані» (кнопка «Підписатися»);
   pendingConfirmation=true → «очікує підтвердження за посиланням з листа» (кнопки «Надіслати лист ще раз» і «Відписатися»);
   subscribed=true → «підписані» (кнопка «Відписатися»).
-Текст згоди й версія — MARKETING_CONSENT (version "2026-10-28.fr.1") поряд з кожним чекбоксом/кнопкою; чекбокс за замовчуванням не відмічений; сам по собі підписку не вмикає.
+Текст згоди й версія — MARKETING_CONSENT (version "2026-11-30.fr.1") поряд з кожним чекбоксом/кнопкою; чекбокс за замовчуванням не відмічений; сам по собі підписку не вмикає.
 Підтверджена ідентичність = profile ready, profile.data.profile.authState === "registered" і profile.data.profile.emailVerified === true
 (сервер перевіряє те саме за Firebase-токеном; frontend лише вибирає маршрут, нічого не «доводить» тілом запиту).
 
@@ -136,7 +136,7 @@ marketingAvailable відомий лише з завантаженого про�
   - гість, немає/не завантажено профіль, email не підтверджено, або введено ІНШУ адресу → публічний POST /api/marketing/subscriptions
     (підтвердження через лист). Ніколи не надсилай Bearer-маршрут для чужої адреси — його й неможливо: адреси в тілі немає.
 
-POST /api/me/marketing/subscription { "consentTextVersion": "2026-10-28.fr.1" }:
+POST /api/me/marketing/subscription { "consentTextVersion": "2026-11-30.fr.1" }:
 - 200 { "outcome": "subscribed", "welcomeEmail": "sent"|"not_sent"|"unknown", "marketing": MarketingStatus } — підтверджений email, підписка АКТИВНА:
   «Vous êtes inscrit·e». welcomeEmail ≠ "sent" — підписка все одно активна; можна тихо додати «l’e-mail de bienvenue n’a pas pu être envoyé», без помилки підписки.
 - 200 { "outcome": "already_subscribed", "marketing" } — уже була активна; нового листа немає.
@@ -146,7 +146,7 @@ POST /api/me/marketing/subscription { "consentTextVersion": "2026-10-28.fr.1" }:
   409 CONSENT_TEXT_OUTDATED { currentConsentTextVersion }, 503 CONFIRMATION_EMAIL_NOT_SENT { retryAfterSeconds } (лише непідтверджений email), 404 — маркетинг вимкнено.
 Після 200 онови статус із поля marketing (або GET /api/me). Не називай активну підписку «лист надіслано».
 
-Реєстрація: POST /api/me/sync { "marketingOptIn": true, "marketingConsentTextVersion": "2026-10-28.fr.1" } (лише якщо чекбокс відмічено)
+Реєстрація: POST /api/me/sync { "marketingOptIn": true, "marketingConsentTextVersion": "2026-11-30.fr.1" } (лише якщо чекбокс відмічено)
 → 200 профіль (поле marketing уже з новим станом) + "marketingOptIn": { "outcome", "welcomeEmail"?, "currentConsentTextVersion" }, outcome:
   "subscribed" (підтверджений email, наприклад Google: активна одразу; welcomeEmail як вище) | "already_subscribed" |
   "confirmation_sent" (непідтверджений email: перевірте пошту) | "no_action" (наприклад, раніше відписався — чекбокс сам не поновлює, лише кнопка) |

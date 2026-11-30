@@ -386,7 +386,7 @@
           "Profile"
         ],
         "summary": "Create or refresh the caller's profile from the ID token",
-        "description": "Call after every sign-in, after linking an anonymous session to Google or email/password, after email verification (with a forced token refresh) and after an email change. Idempotent and safe in parallel; writes only when the token changes something. The response already contains the profile (no need for GET /api/me afterwards). Optional sign-up checkbox: `marketingOptIn: true` with the consent text version shown (`2026-10-28.fr.1`) starts the double opt-in at most once per address; the result is in `marketingOptIn` and never fails the sync. Any signed-in user, guests included.",
+        "description": "Call after every sign-in, after linking an anonymous session to Google or email/password, after email verification (with a forced token refresh) and after an email change. Idempotent and safe in parallel; writes only when the token changes something. The response already contains the profile (no need for GET /api/me afterwards). Optional sign-up checkbox: `marketingOptIn: true` with the consent text version shown (`2026-11-30.fr.1`) starts the double opt-in at most once per address; the result is in `marketingOptIn` and never fails the sync. Any signed-in user, guests included.",
         "security": [
           {
             "firebaseIdToken": []
@@ -413,7 +413,7 @@
               },
               "example": {
                 "marketingOptIn": true,
-                "marketingConsentTextVersion": "2026-10-28.fr.1"
+                "marketingConsentTextVersion": "2026-11-30.fr.1"
               }
             }
           }
@@ -454,7 +454,7 @@
                   "marketingAvailable": true,
                   "marketingOptIn": {
                     "outcome": "confirmation_sent",
-                    "currentConsentTextVersion": "2026-10-28.fr.1"
+                    "currentConsentTextVersion": "2026-11-30.fr.1"
                   }
                 }
               }
@@ -1168,7 +1168,7 @@
                 "additionalProperties": false
               },
               "example": {
-                "consentTextVersion": "2026-10-28.fr.1"
+                "consentTextVersion": "2026-11-30.fr.1"
               }
             }
           }
@@ -1189,7 +1189,7 @@
                     "pendingConfirmation": false,
                     "consentGivenAt": "2027-02-20T10:06:00.000Z",
                     "consentSource": "account_request",
-                    "consentTextVersion": "2026-10-28.fr.1",
+                    "consentTextVersion": "2026-11-30.fr.1",
                     "unsubscribedAt": null
                   }
                 }
@@ -1344,7 +1344,7 @@
                     "value": {
                       "message": "The consent text shown is outdated; reload and show the current one",
                       "code": "CONSENT_TEXT_OUTDATED",
-                      "currentConsentTextVersion": "2026-10-28.fr.1"
+                      "currentConsentTextVersion": "2026-11-30.fr.1"
                     }
                   }
                 }
@@ -1674,7 +1674,7 @@
               },
               "example": {
                 "email": "anna@example.invalid",
-                "consentTextVersion": "2026-10-28.fr.1"
+                "consentTextVersion": "2026-11-30.fr.1"
               }
             }
           }
@@ -1769,7 +1769,7 @@
                     "value": {
                       "message": "The consent text shown is outdated; reload and show the current one",
                       "code": "CONSENT_TEXT_OUTDATED",
-                      "currentConsentTextVersion": "2026-10-28.fr.1"
+                      "currentConsentTextVersion": "2026-11-30.fr.1"
                     }
                   }
                 }

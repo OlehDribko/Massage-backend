@@ -14,7 +14,7 @@
 | `services/booking` → образ `booking-api`, ECS-сервіс `booking-api` | Весь HTTP-застосунок з усіма модулями, зокрема надсиланням листів | Ні — це і є моноліт. Назва папки `services/` — npm workspace, а не ознака мікросервісів |
 | Образ `booking-migrate`, одноразова задача ECS | Міграції Prisma і права ролі `booking_app` | Ні — допоміжний інструмент |
 | `dist/admin/assign-role.js` (той самий образ API) | Призначення ролі власником, одноразова команда | Ні |
-| `dist/admin/purge-deleted-profiles.js` (той самий образ API) | Строк зберігання: знеособлення історії видалених облікових записів через 2 роки. Одноразова команда; щоденний запуск — EventBridge Scheduler (ще не додано, [auth-and-profiles.md](auth-and-profiles.md), розділ 14) | Ні |
+| `dist/admin/purge-deleted-profiles.js` (той самий образ API) | Строк зберігання: знеособлення історії видалених облікових записів через 2 роки. Одноразова команда; запускається вручну раз на тиждень або місяць, автоматичного розкладу немає ([auth-and-profiles.md](auth-and-profiles.md), розділ 14) | Ні |
 | CI, ECR publish, Staging deploy | GitHub Actions | Ні |
 
 **Зовнішні провайдери** лишаються зовнішніми: Firebase Authentication (вхід), Neon (PostgreSQL), Brevo (пошта).

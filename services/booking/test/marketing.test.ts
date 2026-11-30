@@ -410,6 +410,36 @@ describe("marketing subscription", () => {
   });
 });
 
+describe("consent text version 2026-11-30.fr.1", () => {
+  const PREVIOUS_VERSION = "2026-10-28.fr.1";
+
+  it("is the current version", () => {
+    expect(MARKETING_CONSENT_TEXT_VERSION).toBe("2026-11-30.fr.1");
+  });
+
+  it("the previous version 2026-10-28.fr.1 gets 409 CONSENT_TEXT_OUTDATED with the current version", async () => {
+    const { app, repo, sent } = setup();
+    const response = await subscribe(app, "late@example.invalid", PREVIOUS_VERSION);
+    expect(response.status).toBe(409);
+    expect(response.body).toEqual({
+      message: "The consent text shown is outdated; reload and show the current one",
+      code: "CONSENT_TEXT_OUTDATED",
+      currentConsentTextVersion: "2026-11-30.fr.1",
+    });
+    expect(repo.byEmail("late@example.invalid")).toBeUndefined();
+    expect(sent).toHaveLength(0);
+  });
+
+  it("a link requested under the previous text and confirmed after the change keeps the version agreed to", async () => {
+    const { app, service, repo, sent } = setup();
+    expect(await service.requestSubscription("before@example.invalid", { source: "subscription_form", textVersion: PREVIOUS_VERSION }, "explicit")).toBe(
+      "confirmation_sent",
+    );
+    expect((await confirm(app, tokenFrom(sent[0]?.url ?? ""))).status).toBe(200);
+    expect(repo.byEmail("before@example.invalid")).toMatchObject({ subscribed: true, consentTextVersion: PREVIOUS_VERSION });
+  });
+});
+
 describe("test recipient allowlist (MARKETING_RECIPIENT_ALLOWLIST)", () => {
   it("an address outside the list: 403 TEST_RECIPIENT_NOT_ALLOWED, no provider call, nothing recorded, no success", async () => {
     const t = setup({ recipientAllowlist: new Set(["tester@example.invalid"]) });

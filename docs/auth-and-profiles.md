@@ -108,7 +108,7 @@ Authorization: Bearer <Firebase ID token>
 | Поле | Значення |
 |---|---|
 | `marketingOptIn` | `true` — запустити підтвердження підписки (лист із посиланням); відсутнє або `false` — нічого не змінює (не створює згоди й **не відписує** чинного підписника) |
-| `marketingConsentTextVersion` | Обов'язкове при `marketingOptIn: true`: версія тексту згоди, показаного біля чекбокса (зараз `2026-10-28.fr.1`) |
+| `marketingConsentTextVersion` | Обов'язкове при `marketingOptIn: true`: версія тексту згоди, показаного біля чекбокса (зараз `2026-11-30.fr.1`) |
 
 `marketingOptIn: true` діє **щонайбільше один раз на адресу**: повторні й паралельні синхронізації не надсилають нових листів, а після відписки (або вже наданої колись згоди) нічого не роблять — для повторної підписки є окрема явна дія. Статус підписки від самого параметра не стає `true`.
 
@@ -117,7 +117,7 @@ POST /api/me/sync
 Authorization: Bearer eyJhbGciOi...
 Content-Type: application/json
 
-{ "marketingOptIn": true, "marketingConsentTextVersion": "2026-10-28.fr.1" }
+{ "marketingOptIn": true, "marketingConsentTextVersion": "2026-11-30.fr.1" }
 ```
 
 ```json
@@ -142,7 +142,7 @@ Content-Type: application/json
   "marketingAvailable": true,
   "marketingOptIn": {
     "outcome": "confirmation_sent",
-    "currentConsentTextVersion": "2026-10-28.fr.1"
+    "currentConsentTextVersion": "2026-11-30.fr.1"
   }
 }
 ```
@@ -168,7 +168,7 @@ Content-Type: application/json
   "pendingConfirmation": false,
   "consentGivenAt": "2026-10-28T10:12:00.000Z",
   "consentSource": "signup_checkbox",
-  "consentTextVersion": "2026-10-28.fr.1",
+  "consentTextVersion": "2026-11-30.fr.1",
   "unsubscribedAt": null
 }
 ```
@@ -210,7 +210,7 @@ POST /api/me/marketing/subscription
 Authorization: Bearer eyJhbGciOi...
 Content-Type: application/json
 
-{ "consentTextVersion": "2026-10-28.fr.1" }
+{ "consentTextVersion": "2026-11-30.fr.1" }
 ```
 
 → підтверджений email: `200` (вище); непідтверджений: `202 {"outcome":"confirmation_sent"}`; `202 {"outcome":"no_action","retryAfterSeconds":412}` — лист надіслано менше 10 хв тому, кнопку «надіслати ще раз» можна активувати через вказану кількість секунд; `202 {"outcome":"no_action"}` без `retryAfterSeconds` — уже підписано; `503 CONFIRMATION_EMAIL_NOT_SENT` — лист не відправлено, нічого не змінено; `409 CONSENT_TEXT_OUTDATED` (з `currentConsentTextVersion`); `403 REGISTERED_ACCOUNT_REQUIRED` для гостя; `403 TEST_RECIPIENT_NOT_ALLOWED` — тестове середовище, адреса не в `MARKETING_RECIPIENT_ALLOWLIST` (нічого не надіслано). Маршрут існує лише при `ENABLE_MARKETING_SUBSCRIPTION=true`.
@@ -274,7 +274,7 @@ Content-Type: application/json
 
 | Запит | Відповідь |
 |---|---|
-| `POST /api/marketing/subscriptions` `{"email":"a@example.com","consentTextVersion":"2026-10-28.fr.1"}` | `202 {"code":"SUBSCRIPTION_REQUESTED", ...}` — однаково для нової, очікуючої й уже підписаної адреси (повторна підписка після відписки — так само, це явна дія). `503 CONFIRMATION_EMAIL_NOT_SENT`, якщо лист не вдалося відправити (без неправдивого «надіслано»); `409 CONSENT_TEXT_OUTDATED` |
+| `POST /api/marketing/subscriptions` `{"email":"a@example.com","consentTextVersion":"2026-11-30.fr.1"}` | `202 {"code":"SUBSCRIPTION_REQUESTED", ...}` — однаково для нової, очікуючої й уже підписаної адреси (повторна підписка після відписки — так само, це явна дія). `503 CONFIRMATION_EMAIL_NOT_SENT`, якщо лист не вдалося відправити (без неправдивого «надіслано»); `409 CONSENT_TEXT_OUTDATED` |
 | `POST /api/marketing/subscriptions/confirm` `{"token":"..."}` | `200 SUBSCRIBED` / `ALREADY_SUBSCRIBED`; використане, замінене, прострочене посилання чи посилання після відписки → `400 INVALID_ACTION_TOKEN` |
 | `POST /api/marketing/subscriptions/unsubscribe` `{"token":"..."}` | `200 UNSUBSCRIBED` (ідемпотентно, також для невідомої підписки); пошкоджений токен → `400 INVALID_ACTION_TOKEN` |
 
@@ -295,6 +295,20 @@ Content-Type: application/json
 Обмеження БД: `subscribed = true` неможливий без дати, джерела й версії згоди; незавершений запит завжди має джерело й версію; email у нижньому регістрі. Legacy `User.marketingConsent` — не статус підписки: код його не читає.
 
 Версія тексту згоди — константа `MARKETING_CONSENT_TEXT_VERSION` у `src/modules/marketing/consent.ts`. Зміна тексту = нова версія одночасно в backend і frontend.
+
+#### Версії тексту згоди
+
+Текст показує frontend; французький — основний, інші мови — переклади на frontend. Backend зберігає лише версію разом зі згодою.
+
+| Версія | Чинна | Текст (FR, основний) |
+|---|---|---|
+| `2026-11-30.fr.1` | **з 2026-11-30 (поточна)** | «Nous vous enverrons nos actualités et nos offres par e-mail. Désinscription possible à tout moment.» (UK з макета: «Надсилатимемо новини й пропозиції на вашу електронну пошту. Відписатися можна будь-коли.») |
+| `2026-10-28.fr.1` | до 2026-11-30 | Попередній текст; саме формулювання зберігалося лише на frontend (див. історію frontend-репозиторію) |
+
+Після розгортання нової версії:
+- запит зі старою версією (`2026-10-28.fr.1`) у `POST /api/me/marketing/subscription` і `POST /api/marketing/subscriptions` отримує `409 CONSENT_TEXT_OUTDATED` з `currentConsentTextVersion: "2026-11-30.fr.1"`; у `POST /api/me/sync` з `marketingOptIn: true` синхронізація успішна, а `marketingOptIn = { outcome: "consent_text_outdated", currentConsentTextVersion: "2026-11-30.fr.1" }`. Нічого не записується;
+- збережені згоди з `consentTextVersion = "2026-10-28.fr.1"` лишаються як є — це історія згоди;
+- посилання підтвердження, запитане до зміни й підтверджене після неї, зберігає версію, на яку людина погодилася (`2026-10-28.fr.1`): це правдивий доказ, нова згода не вигадується.
 
 ## 5. Інструкція для frontend
 
@@ -337,7 +351,7 @@ Firebase Web SDK **10.6.0 або новіший** (з увімкненим за�
 4. **Завершення реєстрації з чекбоксом розсилки.** Чекбокс необов'язковий і за замовчуванням вимкнений. Після першого входу (email + пароль: `createUserWithEmailAndPassword` або прив'язка гостя, потім `sendEmailVerification(user)`; Google: `signInWithPopup` / `linkWithPopup`) — один виклик:
    ```ts
    await api("POST", "/api/me/sync", marketingChecked
-     ? { marketingOptIn: true, marketingConsentTextVersion: "2026-10-28.fr.1" }
+     ? { marketingOptIn: true, marketingConsentTextVersion: "2026-11-30.fr.1" }
      : {});
    ```
    - `outcome: "confirmation_sent"` → «Перевірте пошту, щоб підтвердити підписку» (не «ви підписані»);
@@ -542,8 +556,7 @@ Install-скрипти: дозволено лише `prisma`/`@prisma/engines` 7
 
 ## 13. Відкладені рішення
 
-- **Персональні дані в outbox і журналі листів.** `OutboxEvent.payload` (контакти клієнта на момент події) і `NotificationDelivery.recipientEmail` не очищаються ні видаленням облікового запису, ні строком зберігання (розділ 14). Потрібне окреме рішення: очищати ці поля разом зі знімками чи видаляти старі події після обробки.
-
+- **Автоматичний запуск purge** (розділ 14, «Запуск»): зараз лише вручну; розклад налаштуємо пізніше, ймовірно на іншому хостингу.
 - **Зображення.** Не реалізуються (рішення 2026-11-01): фото послуг зберігає frontend, провайдер зображень не потрібен ([docs/booking.md](booking.md), «Каталог послуг»).
 - CAPTCHA / App Check для публічних форм (підписка, реєстрація).
 - Брендовані листи Firebase-дій через модуль Notifications (листи про записи вже реалізовано — [docs/notifications.md](notifications.md)).
@@ -603,14 +616,33 @@ Install-скрипти: дозволено лише `prisma`/`@prisma/engines` 7
 ### Строк зберігання
 
 Через **731 день** (не менше 2 календарних років) після `deletedAt` персональні дані з історії знеособлюються:
-- у записах клієнта: `clientName`, `clientEmail`, `clientPhoneE164` = `null`;
-- у його заявках на сертифікати: `clientName`, `clientEmail`, `clientPhone`, `description` = `null` (опис — вільний текст, може містити імена й телефони).
 
-Дата, послуга, ціна, сума, статус та історія змін лишаються для статистики студії. Профіль уже очищено під час видалення.
+| Таблиця | Поля → `null` | Що лишається |
+|---|---|---|
+| `Booking` (записи клієнта) | `clientName`, `clientEmail`, `clientPhoneE164`, `cancellationReason` (вільний текст адміністратора, може описувати клієнта) | дата, послуга, ціна, статус, хто й коли скасував, `BookingTimeChange` |
+| `GiftCardRequest` (його заявки) | `clientName`, `clientEmail`, `clientPhone`, `description` (вільний текст, може містити імена й телефони) | сума, канал зв'язку, статус, `GiftCardRequestStatusChange` |
+| `OutboxEvent.payload` подій цих записів і заявок | `client.name`, `client.email`, `client.phone`; `cancellation.reason` (події записів); `description` (подія заявки). Значення стають JSON `null`, ключі лишаються | `id`, `type`, `schemaVersion`, `aggregateId`, `occurredAt`, `position`, `bookingId`/`requestId`, `client.profileId`, `actor`, дати, послуга, ціна, сума, статус |
+| `NotificationDelivery` (листи **клієнту** про ці записи) | `recipientEmail` (колонка вже nullable: так позначали лист без адреси, тож знеособлене значення не потрібне) | статус, спроби, коди результату, `providerMessageId`, дати. Листи студії (`recipientRole = studio`, адреса студії) не змінюються |
+
+Профіль уже очищено під час видалення. Події й листи знаходяться через `aggregateId` записів і заявок клієнта, а не через знімок, який очищується.
+
+**Листи, що ще надсилаються, не чіпаються.** Подія, у якої є доставка `pending` чи `in_progress`, і такі доставки лишаються до наступного запуску: обробник читає payload під час надсилання, а контракт події заявки вимагає контактів. Зі строком 731 день цього не буває (повтори закінчуються за години). Очищена подія запису й надалі проходить контракт обробника (`client.*` там nullable); очищена подія заявки — ні, але її вже ніхто не читає.
+
+**Інші місця з контактами клієнта (перевірено):**
+- `UserProfile` — очищується одразу під час видалення;
+- `MarketingSubscription` (e-mail і доказ згоди) — **не змінюється** ні видаленням, ні purge: це окрема згода з власним життєвим циклом (відписка за посиланням або в кабінеті до видалення);
+- legacy `User` — не пов'язана з профілями, код її не пише; рішення про видалення таблиці — розділ 13;
+- `ScheduleBlock.title` / `note` — вільний текст адміністратора, не пов'язаний із клієнтом: автоматично не очищується;
+- `NotificationEvent.reasonCode`, `NotificationDelivery.lastErrorCode` / `resultCode` — лише коди;
+- логів у БД немає; логи застосунку (CloudWatch) не містять контактів (лише id і коди);
+- поза БД: Brevo зберігає надіслані листи й журнали за правилами акаунта; користувача Firebase видаляє `DELETE /api/me`.
 
 `purgeExpiredDeletedProfiles(prisma, now, { retentionDays?, dryRun? })`:
 - ідемпотентна: пише лише рядки, де ще є що очищати, тож повторний чи паралельний запуск нічого не ламає й повертає `0`;
-- повертає `{ cutoff, expiredProfiles, bookings, giftCardRequests }`.
+- не чіпає невидалених профілів і профілів, видалених пізніше за `cutoff`;
+- `dryRun` рахує, що буде змінено, нічого не змінюючи;
+- усе в одній транзакції;
+- повертає `{ cutoff, expiredProfiles, bookings, giftCardRequests, outboxEvents, notificationDeliveries }`.
 
 **Команда** (той самий образ API, роль `booking_app`, як `assign-role`):
 ```sh
@@ -621,26 +653,22 @@ node dist/admin/purge-deleted-profiles.js --apply   # очищення
 - Коди виходу: `0` — виконано або сухий прогін, `1` — помилка конфігурації чи БД.
 - Лог містить лише лічильники й `cutoff`: `retention purge started` → `database connected` → `retention purge done` / `dry run: nothing changed (add --apply)` / `retention purge failed` (`stage`, `cause`).
 
-Вручну на staging — як у розділі 9, з `"command":["node","dist/admin/purge-deleted-profiles.js"]` (додати `"--apply"` після перевірки сухого прогону).
+### Запуск: вручну раз на тиждень або раз на місяць
 
-### Щоденний запуск (потребує зміни AWS, не застосовано)
+Автоматичного розкладу **немає** і в цьому релізі не налаштовується (налаштуємо пізніше, ймовірно на іншому хостингу). Власник запускає команду вручну **раз на тиждень або раз на місяць**, як `assign-role` (розділ 9):
 
-Механізму періодичних задач у проєкті немає. Notifications свідомо працює без таймерів, а таймер у процесі API суперечив би правилу [AGENTS.md](../AGENTS.md) і тримав би Neon. Тому щоденний запуск — **EventBridge Scheduler → `ecs:RunTask`** задачі API з перевизначеною командою. Що додати в Terraform staging (і пізніше production):
+```sh
+aws ecs run-task --cluster massage-staging \
+  --task-definition "$(aws ecs describe-services --cluster massage-staging --services booking-api --query 'services[0].taskDefinition' --output text)" \
+  --launch-type FARGATE \
+  --network-configuration "awsvpcConfiguration={subnets=[<public subnet>],securityGroups=[<sg massage-staging-api>],assignPublicIp=ENABLED}" \
+  --overrides '{"containerOverrides":[{"name":"booking-api","command":["node","dist/admin/purge-deleted-profiles.js"]}]}'
+```
 
-1. `aws_scheduler_schedule` `massage-staging-retention-purge`:
-   - `schedule_expression = "cron(30 3 * * ? *)"`, `schedule_expression_timezone = "Europe/Paris"`, `flexible_time_window { mode = "OFF" }`;
-   - target — ARN кластера `massage-staging`, `ecs_parameters`: task definition API **без ревізії** (family `massage-staging-booking-api`, тобто остання ACTIVE), `launch_type = "FARGATE"`, `network_configuration` як у сервісу API (публічні підмережі, SG `massage-staging-api`, `assign_public_ip = true`);
-   - `input` = `{"containerOverrides":[{"name":"booking-api","command":["node","dist/admin/purge-deleted-profiles.js","--apply"]}]}`;
-   - `retry_policy { maximum_retry_attempts = 0 }`: наступна спроба буде через добу, повтори не потрібні.
-2. IAM-роль для Scheduler (`scheduler.amazonaws.com`): `ecs:RunTask` на `…:task-definition/massage-staging-booking-api:*` з умовою `ecs:cluster` = кластер staging, і `iam:PassRole` на execution role й task role API.
-3. Змінна `retention_purge_enabled` (за замовчуванням `false` на staging, поки staging на паузі) → `state = "ENABLED" | "DISABLED"`.
+1. Сухий прогін (як вище): у лозі задачі (`/ecs/massage-staging/booking-api`) — `dry run: nothing changed (add --apply)` з лічильниками.
+2. Якщо лічильники очікувані — та сама команда з `"command":["node","dist/admin/purge-deleted-profiles.js","--apply"]`; у лозі `retention purge done`.
 
-Задача використовує ті самі секрети, що й API (`DATABASE_URL` з SSM). Firebase і Brevo вона не викликає.
+Рідший запуск нічого не втрачає: критерій — `deletedAt ≤ now − строк`, тож наступний запуск очистить усе прострочене (запізнення — до тижня чи місяця понад строк). Задача використовує ті самі секрети, що й API (`DATABASE_URL` з SSM); Firebase і Brevo не викликає. Фонового механізму немає: кожен запуск — одне з'єднання з БД і кілька запитів в одній транзакції; Neon прокидається лише на час ручного запуску.
 
-**Витрати й сон Neon (за правилом AGENTS.md):**
-- **Навіщо:** строк зберігання персональних даних видалених облікових записів.
-- **Що робить у простої:** раз на добу один короткий запуск Fargate (0,25 vCPU, ~30–60 с, з них до 15 с — пробудження БД): одне з'єднання з БД, три запити в одній транзакції. Зовнішніх API не викликає.
-- **Частота й повтори:** раз на добу. Власних повторів немає, повтори Scheduler вимкнено (`maximum_retry_attempts = 0`). Збій видно в лозі; наступного дня запуск надолужить усе пропущене, бо критерій — `deletedAt ≤ now − строк`.
-- **Квоти й вартість:** ~30 запусків на місяць × < 1 хв Fargate — центи на місяць; EventBridge Scheduler — у межах безкоштовного ліміту. Neon прокидається раз на добу приблизно на 5 хв (до автосну) — ~2,5 год compute на місяць. Під навантаженням те саме: робота пропорційна кількості нових рядків до очищення.
-- **Як зупинити:** `retention_purge_enabled = false` (або `aws scheduler update-schedule … --state DISABLED`). Якщо пропустити кілька днів, нічого не втрачається: наступний запуск очистить усе прострочене.
+Для майбутнього автоматичного запуску (будь-який хостинг) потрібні: щоденний або щотижневий виклик цієї команди з `--apply`, без власних повторів (наступний запуск надолужить), опис за правилом [AGENTS.md](../AGENTS.md) у тому PR.
 
