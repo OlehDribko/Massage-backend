@@ -103,6 +103,10 @@ POST /api/bookings (заголовок Idempotency-Key: 8–128 символів
 POST /api/bookings/{id}/reschedule { startsAt } → 200 { booking, changed } ; POST /api/bookings/{id}/cancel {} → 200 { booking, changed }.
 Помилки: 409 SLOT_UNAVAILABLE { reason: "too_soon"|"beyond_horizon"|"outside_schedule"|"taken" } (закрита дата → outside_schedule),
 409 RESCHEDULE_WINDOW_CLOSED, 409 BOOKING_NOT_ACTIVE, 409 CANCELLATION_WINDOW_CLOSED, 403 BOOKING_NOT_READY { blockers }.
+Правило часу (з 2026-11-30): новий старт — щонайменше за 2 РОБОЧІ години (робочі інтервали графіка мінус блоки й закриті дати;
+ніч, вихідні й перерви не рахуються), а не за 12 год. Тобто ввечері найраніший час — наступного робочого дня (зараз 18:00 при зміні до 19:00 → завтра 10:00).
+Доступність (GET /api/services/{id}/availability) уже це враховує: показуй лише її слоти й не рахуй межу на frontend.
+Перенесення — поки до запису строго більше 2 робочих годин; точна межа — booking.deadlines.rescheduleUntil.
 Стан бронювання й стан листа — різні поля: успіх операції показуй за booking.status/changed, ніколи не за листом.
 booking.notification = { event: "created"|"rescheduled"|"cancelled", status, reason } | null (null — листи вимкнені на сервері; нічого не показуй).
 status: pending|sending → «Лист надсилається»; accepted → «Лист із деталями надіслано» (прийнято поштовим провайдером, не «доставлено»);
@@ -220,6 +224,8 @@ cancelled = закрита (помилкова / дубль / відкликан
    (не поточний профіль). deleted: true → позначка «обліковий запис видалено». Через 2 роки після видалення name/email/phone = null.
    AdminGiftCardRequest.client.name/email/phone і description можуть бути null (після того самого строку).
 3. Клієнтський запис: booking.deadlines = { rescheduleUntil, cancelUntil } (ISO UTC або null для скасованого).
+   rescheduleUntil — точний момент за робочим часом (не startsAt − 12 год): напр. запис у вівторок 09:00 → «до понеділка 17:00».
+   Він може змінитися, якщо студія змінить графік чи додасть блок: бери значення з останньої відповіді.
    «Перенести до …» / «Скасувати до …» — межі виключні; доступність кнопок і далі лише з allowedActions.
 ```
 

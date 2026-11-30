@@ -294,7 +294,7 @@ const BOOKING_EXAMPLE = {
   allowedActions: { reschedule: true, cancel: true },
   history: [{ type: "created", at: "2027-03-01T07:00:00.000Z" }],
   createdAt: "2027-03-01T07:00:00.000Z",
-  deadlines: { rescheduleUntil: "2027-03-01T20:00:00.000Z", cancelUntil: "2027-03-02T08:00:00.000Z" },
+  deadlines: { rescheduleUntil: "2027-03-01T17:30:00.000Z", cancelUntil: "2027-03-02T08:00:00.000Z" },
   notification: { event: "created", status: "accepted", reason: null },
 };
 const CANCELLED_DEADLINES = { rescheduleUntil: null, cancelUntil: null };
@@ -466,8 +466,9 @@ Integer **euro cents**, currency \`EUR\` (8500 = 85,00 €).
 - One minimum break of **${String(rules.breakMinutes)} minutes** between two sessions.
 - **Grid of starts:** every ${String(rules.slotStepMinutes)} minutes from the start of a free stretch: the start of a working interval, or the end of the previous session plus the break. The session must fit in the working interval (the break after the last session need not).
 - **Latest start ${clock(rules.latestStartMinuteOfDay)}** local time (inclusive).
-- A new start (booking or rescheduling) must be at least **${hours(rules.minLeadMinutes)}** from now and not later than the end of the local day **today + ${String(rules.horizonDays)} days**.
-- **Rescheduling** by the client only while **more than ${hours(rules.rescheduleCutoffMinutes)}** remain before the current start; the service and the agreed price stay.
+- **Working time** = the working intervals of the schedule (weekly rules or the exception of a date) minus closed dates and calendar blocks. Nights, non-working hours, days off and closed dates do not count; other clients' bookings do not reduce it.
+- A new start (booking or rescheduling) needs at least **${hours(rules.minLeadWorkingMinutes)} of working time** between now and the start (exactly ${hours(rules.minLeadWorkingMinutes)} is enough; otherwise \`SLOT_UNAVAILABLE\` \`too_soon\`) and must be before the end of the local day **today + ${String(rules.horizonDays)} days**. Example with a 09:00–19:00 schedule: at 18:00 the earliest start is 10:00 the next working day.
+- **Rescheduling** by the client only while **strictly more than ${hours(rules.minLeadWorkingMinutes)} of working time** remain before the current start (\`deadlines.rescheduleUntil\` is that exact moment); the service and the agreed price stay.
 - **Cancelling** (client or admin) only **before the start**.
 
 ## Idempotency-Key
@@ -544,7 +545,7 @@ const paths = (): OpenApiDocument["paths"] => ({
       operationId: "getAvailability",
       tags: ["Availability"],
       summary: "Free starts of a service",
-      description: `Free starts per local date (${rules.timeZone}) for the service's duration, by the time rules (grid, break, latest start, ${hours(rules.minLeadMinutes)} lead, ${String(rules.horizonDays)}-day horizon). The range is clipped to [today, today + ${String(rules.horizonDays)}]. Contains times only, nothing about other clients. Public.`,
+      description: `Free starts per local date (${rules.timeZone}) for the service's duration, by the time rules (grid, break, latest start, ${hours(rules.minLeadWorkingMinutes)} of working time lead, ${String(rules.horizonDays)}-day horizon). The range is clipped to [today, today + ${String(rules.horizonDays)}]. Contains times only, nothing about other clients. Public.`,
       security: PUBLIC,
       parameters: [
         serviceIdParam,
@@ -856,7 +857,7 @@ const paths = (): OpenApiDocument["paths"] => ({
       operationId: "rescheduleBooking",
       tags: ["Bookings"],
       summary: "Move an own booking",
-      description: `Only the owning, booking-ready client, while more than ${hours(rules.rescheduleCutoffMinutes)} remain before the current start; the new start follows the time rules. Service and agreed price stay. Atomic: if the new time is not free nothing changes. Repeating a successful request answers \`changed: false\`.`,
+      description: `Only the owning, booking-ready client, while strictly more than ${hours(rules.minLeadWorkingMinutes)} of working time remain before the current start (\`deadlines.rescheduleUntil\`); the new start follows the time rules. Service and agreed price stay. Atomic: if the new time is not free nothing changes. Repeating a successful request answers \`changed: false\`.`,
       security: PROTECTED,
       parameters: [bookingIdParam],
       requestBody: { required: true, content: json(input(rescheduleBookingSchema), { startsAt: "2027-03-03T10:00:00+01:00" }) },
@@ -866,7 +867,7 @@ const paths = (): OpenApiDocument["paths"] => ({
           "400": errors("Invalid body", [validation("startsAt"), INVALID_JSON]),
           "404": errors("Not found (or not yours)", [{ message: "Booking not found", code: "BOOKING_NOT_FOUND" }]),
           "409": errors("Not possible", [
-            { message: "A booking can be moved only while more than 12 hours remain before it", code: "RESCHEDULE_WINDOW_CLOSED" },
+            { message: "A booking can be moved only while more than 2 working hours remain before it", code: "RESCHEDULE_WINDOW_CLOSED" },
             { message: "The booking is cancelled", code: "BOOKING_NOT_ACTIVE" },
             { message: "The requested time is not available", code: "SLOT_UNAVAILABLE", reason: "too_soon" },
           ]),

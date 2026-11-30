@@ -1,4 +1,5 @@
 import type { BookingRules } from "./booking-rules.js";
+import { earliestStart, type WorkingTime } from "./working-time.js";
 import {
   addDays,
   localDateTimeOf,
@@ -26,20 +27,34 @@ export type BookingWindow = {
   today: LocalDate;
   /** Last local date on which a session may start (today + horizonDays). */
   lastDate: LocalDate;
-  /** Earliest allowed start: now + minLead (inclusive). */
+  /**
+   * Earliest allowed start (inclusive): the moment when minLeadWorkingMinutes
+   * of working time have passed since now. horizonEnd (nothing offered)
+   * when the working time up to the horizon does not hold that much.
+   */
   earliestStart: Date;
   /** Start of the local day after lastDate: starts must be strictly before it. */
   horizonEnd: Date;
 };
 
-export const bookingWindow = (now: Date, rules: BookingRules): BookingWindow => {
+/** Local dates of the booking window of `now`: today and the last bookable date. */
+export const windowDates = (now: Date, rules: BookingRules): { today: LocalDate; lastDate: LocalDate } => {
   const today = localDateTimeOf(now, rules.timeZone).date;
-  const lastDate = addDays(today, rules.horizonDays);
+  return { today, lastDate: addDays(today, rules.horizonDays) };
+};
+
+/**
+ * The window of `now`. `working` must cover today through lastDate (see
+ * windowDates); availability and the server check pass the same data.
+ */
+export const bookingWindow = (now: Date, rules: BookingRules, working: WorkingTime): BookingWindow => {
+  const { today, lastDate } = windowDates(now, rules);
+  const horizonEnd = localDateTimeToInstant(addDays(lastDate, 1), 0, rules.timeZone);
   return {
     today,
     lastDate,
-    earliestStart: new Date(now.getTime() + minutesToMs(rules.minLeadMinutes)),
-    horizonEnd: localDateTimeToInstant(addDays(lastDate, 1), 0, rules.timeZone),
+    earliestStart: earliestStart(now, working, rules.minLeadWorkingMinutes) ?? horizonEnd,
+    horizonEnd,
   };
 };
 

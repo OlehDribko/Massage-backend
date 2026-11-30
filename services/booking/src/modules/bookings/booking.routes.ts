@@ -55,7 +55,10 @@ export const createClientBookingRouter = ({
   // Statuses are read when the client opens or refreshes a page; no push.
   const views = async (list: BookingWithClient[]) => {
     const statuses = await notificationStatus?.forClient(list.map((booking) => booking.id));
-    return list.map((booking) => toClientBookingView(booking, now(), rules, statuses?.get(booking.id) ?? null));
+    // One read of the schedule for the whole list, after the write committed.
+    const working = await bookings.workingTimeFor(list);
+    const current = now();
+    return list.map((booking) => toClientBookingView(booking, current, rules, working, statuses?.get(booking.id) ?? null));
   };
   const view = async (booking: BookingWithClient) => {
     const [result] = await views([booking]);

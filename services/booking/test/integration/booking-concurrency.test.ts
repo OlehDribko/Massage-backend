@@ -120,7 +120,8 @@ describe("simultaneous requests", () => {
       serviceId = await insertService(stack.db, { name: "M", durationMinutes: 60, priceCents: 100 });
       await request(stack.app).put("/api/admin/schedule/weekly").set(bearer(users.admin)).send({ intervals: [{ weekday: 2, start: "09:00", end: "21:00" }] }).expect(200);
 
-      const id = bookingIdOf(await book(0, users.clientA, paris("2027-03-02", "09:00")));
+      // Only Tuesday works: 11:15 leaves 135 working minutes before it (more than 2 h), so it can still be moved.
+      const id = bookingIdOf(await book(0, users.clientA, paris("2027-03-02", "11:15")));
       const [moved, cancelled] = await Promise.all([
         request(instance(round)).post(`/api/bookings/${id}/reschedule`).set(bearer(users.clientA)).send({ startsAt: paris("2027-03-02", "15:00") }),
         request(instance(round + 1)).post(`/api/bookings/${id}/cancel`).set(bearer(users.clientA)).send({}),

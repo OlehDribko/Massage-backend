@@ -5,12 +5,13 @@ import { bookingReadiness, canCancelAppointment, canRescheduleAppointment } from
 import { serviceNotFound } from "../catalog/catalog.service.js";
 import { accountDeleted } from "../profiles/deleted-identity.js";
 import { pricingAt } from "../catalog/pricing.js";
-import { checkStart, type UnavailableReason } from "../schedule/availability.js";
+import { checkStart, loadWorkingTime, type UnavailableReason } from "../schedule/availability.js";
+import type { WorkingTime } from "../schedule/working-time.js";
 import type { BookingRules } from "../schedule/booking-rules.js";
 import { postgresErrorCode, type CalendarTransaction, type Tx } from "../schedule/calendar-transaction.js";
 import { addDays, localDateTimeToInstant, minutesToMs, type LocalDate } from "../schedule/zoned-time.js";
 import { recordBookingEvent } from "./booking.events.js";
-import { cancellationAllowed, rescheduleAllowed } from "./booking.rules.js";
+import { cancellationAllowed, rescheduleAllowed, rescheduleRange } from "./booking.rules.js";
 import type { CreateBookingRequest } from "./booking.schema.js";
 
 export type BookingWithHistory = Booking & { timeChanges: BookingTimeChange[] };
@@ -198,8 +199,9 @@ export const createBookingService = ({
         return { booking, changed: false };
       }
       const current = now();
-      if (!rescheduleAllowed(booking.startsAt, current, rules)) {
-        throw new AppError(409, "A booking can be moved only while more than 12 hours remain before it", {
+      const working = await loadWorkingTime(tx, { ...rescheduleRange(current, [booking.startsAt], rules), timeZone: rules.timeZone });
+      if (!rescheduleAllowed(booking.startsAt, current, rules, working)) {
+        throw new AppError(409, "A booking can be moved only while more than 2 working hours remain before it", {
           code: "RESCHEDULE_WINDOW_CLOSED",
         });
       }
@@ -338,5 +340,18 @@ export const createBookingService = ({
     return booking;
   };
 
-  return { create, reschedule, cancelOwn, cancelByAdmin, listOwn, getOwn, listForRange, getAny };
+  /**
+   * Working time for the client views of `list` (deadlines and the
+   * reschedule hint), one set of queries for the whole list; null when no
+   * booking in it is confirmed.
+   */
+  const workingTimeFor = async (list: BookingWithClient[]): Promise<WorkingTime | null> => {
+    const confirmed = list.filter((booking) => booking.status === "confirmed").map((booking) => booking.startsAt);
+    if (confirmed.length === 0) {
+      return null;
+    }
+    return loadWorkingTime(prisma, { ...rescheduleRange(now(), confirmed, rules), timeZone: rules.timeZone });
+  };
+
+  return { create, reschedule, cancelOwn, cancelByAdmin, listOwn, getOwn, listForRange, getAny, workingTimeFor };
 };

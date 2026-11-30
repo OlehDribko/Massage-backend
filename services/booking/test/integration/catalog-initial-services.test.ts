@@ -126,7 +126,8 @@ describe("initial catalogue", () => {
       .send({ intervals: [{ weekday: 2, start: "09:00", end: "21:00" }] })
       .expect(200);
     const sportif55 = EXPECTED.find((service) => service.n === 16);
-    const startsAt = localDateTimeToInstant("2027-03-02", 9 * 60, "Europe/Paris");
+    // Only Tuesday works: 11:00 is the first start with 2 working hours before it.
+    const startsAt = localDateTimeToInstant("2027-03-02", 11 * 60, "Europe/Paris");
     const booked = await request(stack.app)
       .post("/api/bookings")
       .set(bearer(users.clientA))

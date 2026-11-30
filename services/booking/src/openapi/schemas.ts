@@ -317,7 +317,7 @@ export const clientBookingSchema = z
       .strictObject({
         rescheduleUntil: instant
           .nullable()
-          .meta({ description: "Rescheduling is possible while now is strictly before this moment (startsAt minus the reschedule cutoff, 12 h); null when cancelled" }),
+          .meta({ description: "Rescheduling is possible while now is strictly before this moment: from it on no more than 2 working hours (working intervals of the current schedule minus closed dates and blocks) remain before startsAt. Exact instant, UTC; null when cancelled" }),
         cancelUntil: instant
           .nullable()
           .meta({ description: "Cancelling is possible while now is strictly before this moment (= startsAt); null when cancelled" }),
