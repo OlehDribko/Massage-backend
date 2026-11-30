@@ -17,6 +17,7 @@ import {
 import type { MarketingRepository } from "../marketing/marketing.repository.js";
 import { consentTextVersionSchema, deliveryFailed, testRecipientNotAllowed } from "../marketing/marketing.routes.js";
 import type { MarketingService, RequestOutcome, WelcomeEmail } from "../marketing/marketing.service.js";
+import type { AccountDeletionService } from "./account-deletion.js";
 import { updateOwnProfileSchema } from "./profile.schema.js";
 import { toProfileView, type ProfileService } from "./profile.service.js";
 
@@ -64,10 +65,12 @@ export const createProfileRouter = ({
   profiles,
   identityProvider,
   marketing,
+  accountDeletion,
   logger,
 }: {
   authenticate: RequestHandler;
   profiles: ProfileService;
+  accountDeletion: AccountDeletionService;
   identityProvider: IdentityProvider;
   marketing: { repository: MarketingRepository; service: MarketingService | undefined };
   logger: Logger;
@@ -143,6 +146,14 @@ export const createProfileRouter = ({
       res.status(200).json(await view(profile));
     }),
   );
+
+  // The client deletes their own account (no body). 204 also when a previous
+  // call already cleared the profile and only the Firebase user was left.
+  // Guests and admins: 403; active bookings or open gift card requests: 409.
+  router.delete("/", async (req, res) => {
+    await accountDeletion.deleteOwn(requireIdentity(req), getRequestId(req));
+    res.status(204).end();
+  });
 
   // Explicit (re-)subscription of the signed-in user's own address, also after
   // unsubscribing. Verified email (from the verified Firebase token): active

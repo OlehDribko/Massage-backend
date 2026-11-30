@@ -238,6 +238,10 @@ Content-Type: application/json
 
 Вихід на всіх пристроях: відкликає refresh-токени користувача у Firebase. → `204`. З наступного запиту всі видані до цього ID-токени отримують `401 SESSION_REVOKED`. Після виклику frontend робить `signOut()`.
 
+### `DELETE /api/me` — видалення облікового запису
+
+Клієнт видаляє власний обліковий запис; тіла немає. → `204`. Відмови: `403 ACCOUNT_DELETION_FORBIDDEN` (гість, адміністратор), `409 ACCOUNT_DELETION_BLOCKED` (є незавершений запис або відкрита заявка на сертифікат), `502 ACCOUNT_DELETION_FAILED` (збій Firebase, повторити). Подробиці — розділ 14.
+
 ### Готовність до бронювання
 
 `bookingReadiness.blockers` (у стабільному порядку):
@@ -538,8 +542,105 @@ Install-скрипти: дозволено лише `prisma`/`@prisma/engines` 7
 
 ## 13. Відкладені рішення
 
+- **Персональні дані в outbox і журналі листів.** `OutboxEvent.payload` (контакти клієнта на момент події) і `NotificationDelivery.recipientEmail` не очищаються ні видаленням облікового запису, ні строком зберігання (розділ 14). Потрібне окреме рішення: очищати ці поля разом зі знімками чи видаляти старі події після обробки.
+
 - **Зображення.** Не реалізуються (рішення 2026-11-01): фото послуг зберігає frontend, провайдер зображень не потрібен ([docs/booking.md](booking.md), «Каталог послуг»).
 - CAPTCHA / App Check для публічних форм (підписка, реєстрація).
 - Брендовані листи Firebase-дій через модуль Notifications (листи про записи вже реалізовано — [docs/notifications.md](notifications.md)).
 - Workload Identity Federation замість JSON-ключа.
 - Видалення legacy-таблиці `User` і `passwordHash`.
+
+## 14. Видалення облікового запису і строк зберігання (2026-11-30)
+
+Код: `src/modules/profiles/account-deletion.ts`, `deleted-identity.ts`, `retention-purge.ts`, команда `src/admin/purge-deleted-profiles.ts`. Міграція `20261130120000_account_deletion_contact_snapshots`. Тести: `test/integration/account-deletion.test.ts`.
+
+### `DELETE /api/me`
+
+| Відповідь | Коли |
+|---|---|
+| `204` | Обліковий запис видалено. Так само, коли попередній виклик уже очистив профіль, але не видалив користувача Firebase |
+| `401` | Немає токена (`AUTH_REQUIRED`); токен недійсний (`INVALID_TOKEN`) — зокрема **після** повного видалення: користувача Firebase уже немає. Frontend трактує це як «уже видалено» і робить `signOut()` |
+| `403 ACCOUNT_DELETION_FORBIDDEN` | Анонімний гість; роль `admin` (обліковий запис адміністратора цим шляхом не видаляється взагалі) |
+| `409 ACCOUNT_DELETION_BLOCKED` | Є запис зі `status = confirmed` і `endsAt > now` (майбутній або той, що триває), або заявка на сертифікат зі статусом `new` / `in_progress`. Нічого не змінено й не скасовано |
+| `502 ACCOUNT_DELETION_FAILED` | Профіль у БД уже очищено, але Firebase не видалив користувача. Повторити той самий запит: він завершить видалення |
+| `503 ACCOUNT_DELETION_BUSY` | Рядок профілю заблоковано довше 5 с (паралельний запис); повторити через `retryAfterSeconds` |
+
+Приклад `409` (поля помилки — на верхньому рівні тіла, як `blockers` чи `conflicts` в інших помилках):
+```json
+{
+  "message": "The account has active bookings or open gift card requests",
+  "code": "ACCOUNT_DELETION_BLOCKED",
+  "activeBookings": [
+    { "id": "8f0c2b1e-…", "startsAt": "2027-03-02T08:00:00.000Z", "endsAt": "2027-03-02T09:00:00.000Z", "serviceName": "Massage 60", "phase": "upcoming" }
+  ],
+  "openGiftCardRequests": [
+    { "id": "5b6c7d8e-…", "status": "in_progress", "createdAt": "2027-03-01T07:00:00.000Z" }
+  ]
+}
+```
+`phase` — `upcoming` або `in_progress`. Обидва масиви присутні завжди, один із них може бути порожнім. Порядок: записи — від найранішого, заявки — від найстарішої.
+
+**Що відбувається при успіху** (одна транзакція, потім Firebase):
+1. Рядок профілю блокується `FOR UPDATE`, далі перевіряються заборони.
+2. Профіль очищається: `name`, `email`, `phoneE164` = `null`, `emailVerified = false`, `deletedAt = now`. `firebaseUid` замінюється на `deleted:<SHA-256 старого uid>`: унікальне значення, не справжній uid. Рядок не видаляється, бо на нього посилаються записи й заявки (`onDelete: Restrict`). CHECK `UserProfile_deleted_cleared` гарантує, що видалений профіль не має контактів, має роль `client` і заглушку uid.
+3. Записи (зі знімком контактів, [booking.md](booking.md), «Знімок контактів клієнта») і заявки на сертифікати не змінюються. Адмін бачить їх в історії, у записів — `client.deleted: true`.
+4. `MarketingSubscription` цієї адреси **не змінюється**: підписана людина лишається підписаною й відписується за посиланням у листі.
+5. Після коміту — `auth.deleteUser(uid)` (Admin SDK). Разом із користувачем зникають пароль і прив'язка до Google. `auth/user-not-found` вважається успіхом. Наступна реєстрація з тією самою адресою чи Google — новий користувач Firebase, новий uid і **новий окремий профіль** без старої історії.
+
+**Повтори й збої:**
+- Firebase не видалив користувача (`502`). Його токени ще дійсні, але:
+  - `POST /api/me/sync` і всі маршрути, що синхронізують профіль (записи, заявки, адмінка, відписка), відповідають `403 ACCOUNT_DELETED`;
+  - `GET`/`PATCH /api/me` — теж `403 ACCOUNT_DELETED`;
+  - профіль для старого uid не створюється й не відновлюється: sync знаходить заглушку `deleted:<hash>` і зупиняється. Перевірка заглушки виконується лише тоді, коли профілю за uid немає, тож звичайний sync лишається одним читанням.
+- Повторний `DELETE /api/me` з тим самим токеном знаходить заглушку, повторює лише `deleteUser` і відповідає `204`.
+- Два паралельні виклики дають `204` + `204` (або `204` + `401`, якщо другий прийшов уже після видалення користувача Firebase).
+- Відомий залишковий ризик: процес зупинився між комітом і `deleteUser`, і клієнт більше не повторив запит. Тоді користувач Firebase лишається. Профіль уже очищено й до нього не прив'язати, але вхід у Firebase працює, і sync отримує `403 ACCOUNT_DELETED`. Хеш у заглушці не дає відновити uid, тож довершити це автоматично неможливо. У лозі є `account deletion incomplete: Firebase user not removed` з `profileId`. Користувача видаляють вручну в консолі Firebase за адресою, яку назве клієнт.
+
+**Конкурентність.** Створення запису блокує рядок профілю `FOR KEY SHARE` у транзакції календаря, створення заявки — `FOR UPDATE`. Обидва відмовляють видаленому профілю (`403 ACCOUNT_DELETED`). Запис, створений паралельно в іншій вкладці, або комітиться першим (тоді видалення бачить його й повертає `409`), або чекає й отримує відмову. Обидва порядки перевірено тестами з утриманням блокувань.
+
+**Логи:** `account deleted` / `account deletion incomplete…` лише з `requestId`, `profileId` і результатом кроку БД (`deleted`, `already_deleted`, `no_profile`). Без uid, e-mail та імен.
+
+### Строк зберігання
+
+Через **731 день** (не менше 2 календарних років) після `deletedAt` персональні дані з історії знеособлюються:
+- у записах клієнта: `clientName`, `clientEmail`, `clientPhoneE164` = `null`;
+- у його заявках на сертифікати: `clientName`, `clientEmail`, `clientPhone`, `description` = `null` (опис — вільний текст, може містити імена й телефони).
+
+Дата, послуга, ціна, сума, статус та історія змін лишаються для статистики студії. Профіль уже очищено під час видалення.
+
+`purgeExpiredDeletedProfiles(prisma, now, { retentionDays?, dryRun? })`:
+- ідемпотентна: пише лише рядки, де ще є що очищати, тож повторний чи паралельний запуск нічого не ламає й повертає `0`;
+- повертає `{ cutoff, expiredProfiles, bookings, giftCardRequests }`.
+
+**Команда** (той самий образ API, роль `booking_app`, як `assign-role`):
+```sh
+node dist/admin/purge-deleted-profiles.js           # сухий прогін: лише лічильники
+node dist/admin/purge-deleted-profiles.js --apply   # очищення
+```
+- Параметр — `DELETED_ACCOUNT_RETENTION_DAYS`: ціле число 1–3650, за замовчуванням `731`.
+- Коди виходу: `0` — виконано або сухий прогін, `1` — помилка конфігурації чи БД.
+- Лог містить лише лічильники й `cutoff`: `retention purge started` → `database connected` → `retention purge done` / `dry run: nothing changed (add --apply)` / `retention purge failed` (`stage`, `cause`).
+
+Вручну на staging — як у розділі 9, з `"command":["node","dist/admin/purge-deleted-profiles.js"]` (додати `"--apply"` після перевірки сухого прогону).
+
+### Щоденний запуск (потребує зміни AWS, не застосовано)
+
+Механізму періодичних задач у проєкті немає. Notifications свідомо працює без таймерів, а таймер у процесі API суперечив би правилу [AGENTS.md](../AGENTS.md) і тримав би Neon. Тому щоденний запуск — **EventBridge Scheduler → `ecs:RunTask`** задачі API з перевизначеною командою. Що додати в Terraform staging (і пізніше production):
+
+1. `aws_scheduler_schedule` `massage-staging-retention-purge`:
+   - `schedule_expression = "cron(30 3 * * ? *)"`, `schedule_expression_timezone = "Europe/Paris"`, `flexible_time_window { mode = "OFF" }`;
+   - target — ARN кластера `massage-staging`, `ecs_parameters`: task definition API **без ревізії** (family `massage-staging-booking-api`, тобто остання ACTIVE), `launch_type = "FARGATE"`, `network_configuration` як у сервісу API (публічні підмережі, SG `massage-staging-api`, `assign_public_ip = true`);
+   - `input` = `{"containerOverrides":[{"name":"booking-api","command":["node","dist/admin/purge-deleted-profiles.js","--apply"]}]}`;
+   - `retry_policy { maximum_retry_attempts = 0 }`: наступна спроба буде через добу, повтори не потрібні.
+2. IAM-роль для Scheduler (`scheduler.amazonaws.com`): `ecs:RunTask` на `…:task-definition/massage-staging-booking-api:*` з умовою `ecs:cluster` = кластер staging, і `iam:PassRole` на execution role й task role API.
+3. Змінна `retention_purge_enabled` (за замовчуванням `false` на staging, поки staging на паузі) → `state = "ENABLED" | "DISABLED"`.
+
+Задача використовує ті самі секрети, що й API (`DATABASE_URL` з SSM). Firebase і Brevo вона не викликає.
+
+**Витрати й сон Neon (за правилом AGENTS.md):**
+- **Навіщо:** строк зберігання персональних даних видалених облікових записів.
+- **Що робить у простої:** раз на добу один короткий запуск Fargate (0,25 vCPU, ~30–60 с, з них до 15 с — пробудження БД): одне з'єднання з БД, три запити в одній транзакції. Зовнішніх API не викликає.
+- **Частота й повтори:** раз на добу. Власних повторів немає, повтори Scheduler вимкнено (`maximum_retry_attempts = 0`). Збій видно в лозі; наступного дня запуск надолужить усе пропущене, бо критерій — `deletedAt ≤ now − строк`.
+- **Квоти й вартість:** ~30 запусків на місяць × < 1 хв Fargate — центи на місяць; EventBridge Scheduler — у межах безкоштовного ліміту. Neon прокидається раз на добу приблизно на 5 хв (до автосну) — ~2,5 год compute на місяць. Під навантаженням те саме: робота пропорційна кількості нових рядків до очищення.
+- **Як зупинити:** `retention_purge_enabled = false` (або `aws scheduler update-schedule … --state DISABLED`). Якщо пропустити кілька днів, нічого не втрачається: наступний запуск очистить усе прострочене.
+

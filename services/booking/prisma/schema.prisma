@@ -56,6 +56,12 @@ model UserProfile {
   identityIssuedAt DateTime
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
+  // Set when the client deleted their account (DELETE /api/me): name, email
+  // and phone are cleared and firebaseUid is replaced by a tombstone
+  // ("deleted:" + SHA-256 of the old uid), so the old identity can never
+  // sync again and a new sign-up gets a new profile. The row stays: bookings
+  // and gift card requests reference it. See docs/auth-and-profiles.md.
+  deletedAt        DateTime? @db.Timestamptz(3)
 
   bookings                     Booking[]
   giftCardRequests             GiftCardRequest[]
@@ -256,6 +262,13 @@ model Booking {
   cancellationReason   String?
   createdAt            DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt            DateTime      @updatedAt @db.Timestamptz(3)
+  // Snapshot of the client's contacts at creation (from the profile), like the
+  // service snapshot: rescheduling and cancelling never change it, nor do
+  // later profile edits or the deletion of the account. Cleared (null) by the
+  // retention purge once the deleted account's retention period has passed.
+  clientName           String?
+  clientEmail          String?
+  clientPhoneE164      String?
 
   timeChanges BookingTimeChange[]
 
@@ -412,17 +425,19 @@ enum GiftCardContactChannel {
 
 // A request with a snapshot of the client's contacts at submission: later
 // profile changes never rewrite it. Money in integer euro cents (EUR only).
+// The contacts and the description are null only after the retention purge
+// of a deleted account (all three contacts together, a database check).
 model GiftCardRequest {
   id                      String                 @id @default(uuid()) @db.Uuid
   // Short number for people ("n° 42"), shown in the studio email and the admin API.
   number                  Int                    @unique @default(autoincrement())
   clientProfileId         String                 @db.Uuid
   client                  UserProfile            @relation(fields: [clientProfileId], references: [id], onDelete: Restrict)
-  clientName              String
+  clientName              String?
   // From the verified identity (Firebase ID token), never from the request body.
-  clientEmail             String
+  clientEmail             String?
   // E.164 from the profile, format-checked, not verified (no SMS).
-  clientPhone             String
+  clientPhone             String?
   amountCents             Int
   currency                String                 @default("EUR")
   description             String?

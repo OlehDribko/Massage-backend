@@ -56,13 +56,29 @@ export const errorSchema = z
       .optional()
       .meta({
         description:
-          "When to retry (also sent as the Retry-After header): AUTH_UNAVAILABLE, CALENDAR_BUSY, CONFIRMATION_EMAIL_NOT_SENT, GIFT_CARD_REQUEST_BUSY, GIFT_CARD_REQUEST_LIMIT_REACHED",
+          "When to retry (also sent as the Retry-After header): AUTH_UNAVAILABLE, ACCOUNT_DELETION_BUSY, CALENDAR_BUSY, CONFIRMATION_EMAIL_NOT_SENT, GIFT_CARD_REQUEST_BUSY, GIFT_CARD_REQUEST_LIMIT_REACHED",
       }),
     currentConsentTextVersion: z.string().optional().meta({ description: "CONSENT_TEXT_OUTDATED: the version to show instead" }),
     conflicts: z
       .array(z.strictObject({ bookingId: uuid, startsAt: instant, endsAt: instant, serviceName: z.string() }))
       .optional()
       .meta({ description: "SCHEDULE_CONFLICT: active bookings the change would leave outside working hours" }),
+    activeBookings: z
+      .array(
+        z.strictObject({
+          id: uuid,
+          startsAt: instant,
+          endsAt: instant,
+          serviceName: z.string(),
+          phase: z.enum(["upcoming", "in_progress"]),
+        }),
+      )
+      .optional()
+      .meta({ description: "ACCOUNT_DELETION_BLOCKED: confirmed bookings that have not ended (upcoming or in progress), earliest first; may be empty" }),
+    openGiftCardRequests: z
+      .array(z.strictObject({ id: uuid, status: z.enum(["new", "in_progress"]), createdAt: instant }))
+      .optional()
+      .meta({ description: "ACCOUNT_DELETION_BLOCKED: gift card requests still being handled, oldest first; may be empty" }),
     from: giftCardStatus.optional().meta({ description: "GIFT_CARD_STATUS_TRANSITION_NOT_ALLOWED: the current status" }),
     to: giftCardStatus.optional().meta({ description: "GIFT_CARD_STATUS_TRANSITION_NOT_ALLOWED: the requested status" }),
     allowed: z
@@ -297,6 +313,16 @@ const bookingBase = {
 export const clientBookingSchema = z
   .strictObject({
     ...bookingBase,
+    deadlines: z
+      .strictObject({
+        rescheduleUntil: instant
+          .nullable()
+          .meta({ description: "Rescheduling is possible while now is strictly before this moment (startsAt minus the reschedule cutoff, 12 h); null when cancelled" }),
+        cancelUntil: instant
+          .nullable()
+          .meta({ description: "Cancelling is possible while now is strictly before this moment (= startsAt); null when cancelled" }),
+      })
+      .meta({ description: "Time limits of the client's own actions, for display. May lie in the past; allowedActions and the server decide" }),
     notification: clientNotificationSchema.nullable().meta({ description: "null when booking emails are off on this server" }),
   })
   .meta({ id: "Booking" });
@@ -304,7 +330,18 @@ export const clientBookingSchema = z
 export const adminBookingSchema = z
   .strictObject({
     ...bookingBase,
-    client: z.strictObject({ profileId: uuid, name: z.string().nullable(), email: z.string().nullable(), phone: z.string().nullable() }),
+    client: z
+      .strictObject({
+        profileId: uuid,
+        name: z.string().nullable(),
+        email: z.string().nullable(),
+        phone: z.string().nullable(),
+        deleted: z.boolean().meta({ description: "The client has deleted their account (the snapshot stays until the retention purge)" }),
+      })
+      .meta({
+        description:
+          "Contacts from the snapshot taken when the booking was created (not the current profile): later profile changes, rescheduling and cancelling do not touch it. null after the retention purge of a deleted account (2 years after deletion)",
+      }),
     notifications: z.array(adminNotificationSchema).meta({ description: "Client and studio results for every change, oldest first; empty when emails are off" }),
   })
   .meta({ id: "AdminBooking" });
@@ -344,8 +381,11 @@ export const adminGiftCardRequestSchema = z
   .strictObject({
     ...giftCardBase,
     client: z
-      .strictObject({ profileId: uuid, name: z.string(), email: z.string(), phone: z.string() })
-      .meta({ description: "Snapshot at submission (email from the verified identity; phone format-checked, NOT verified). Later profile changes do not touch it" }),
+      .strictObject({ profileId: uuid, name: z.string().nullable(), email: z.string().nullable(), phone: z.string().nullable() })
+      .meta({
+        description:
+          "Snapshot at submission (email from the verified identity; phone format-checked, NOT verified). Later profile changes do not touch it. All null (and description null) after the retention purge of a deleted account (2 years after deletion)",
+      }),
     updatedAt: instant,
     allowedStatuses: z.array(giftCardStatus).meta({ description: "Statuses that may be set next (UI hint; the server re-checks)" }),
     history: z

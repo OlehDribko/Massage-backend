@@ -3,6 +3,7 @@ import { bookingReadiness, type BookingReadiness } from "../access/policies.js";
 import type { MarketingStatus } from "../marketing/consent.js";
 import type { VerifiedIdentity } from "../auth/identity.js";
 import { AppError } from "../../shared/errors/app-error.js";
+import { accountDeleted } from "./deleted-identity.js";
 import type { OwnProfileChanges, ProfileRepository } from "./profile.repository.js";
 import { defaultNameFrom, type UpdateOwnProfileRequest } from "./profile.schema.js";
 
@@ -65,13 +66,23 @@ const profileNotFound = () =>
 export type ProfileService = ReturnType<typeof createProfileService>;
 
 export const createProfileService = (repository: ProfileRepository) => {
-  const sync = (identity: VerifiedIdentity): Promise<UserProfile> =>
-    repository.syncIdentity(identity, defaultNameFrom(identity.name));
+  /** 403 ACCOUNT_DELETED for the identity of a deleted account; otherwise 404. */
+  const missingProfile = async (identity: VerifiedIdentity): Promise<AppError> =>
+    (await repository.isDeletedIdentity(identity.uid)) ? accountDeleted() : profileNotFound();
+
+  /** Creates or refreshes the profile; never for a deleted account (403 ACCOUNT_DELETED). */
+  const sync = async (identity: VerifiedIdentity): Promise<UserProfile> => {
+    const profile = await repository.syncIdentity(identity, defaultNameFrom(identity.name));
+    if (profile === null) {
+      throw accountDeleted();
+    }
+    return profile;
+  };
 
   const getOwn = async (identity: VerifiedIdentity): Promise<UserProfile> => {
     const profile = await repository.findByFirebaseUid(identity.uid);
     if (profile === null) {
-      throw profileNotFound();
+      throw await missingProfile(identity);
     }
     return profile;
   };
@@ -92,7 +103,7 @@ export const createProfileService = (repository: ProfileRepository) => {
 
     const profile = await repository.updateOwnFields(identity.uid, changes);
     if (profile === null) {
-      throw profileNotFound();
+      throw await missingProfile(identity);
     }
     return profile;
   };

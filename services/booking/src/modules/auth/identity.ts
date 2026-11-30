@@ -37,9 +37,18 @@ export type VerifyOutcome =
 
 export type RevokeOutcome = "revoked" | "unavailable";
 
+/** "deleted" also when the user no longer exists (a retry after success). */
+export type DeleteUserOutcome = "deleted" | "unavailable";
+
 export type IdentityProvider = {
   /** Verifies signature, expiry, project, revocation and disabled state. */
   verifyIdToken: (token: string) => Promise<VerifyOutcome>;
   /** Signs the user out on every device (refresh tokens and current ID tokens). */
   revokeAllSessions: (uid: string) => Promise<RevokeOutcome>;
+  /**
+   * Removes the user from the provider with their sign-in methods (password,
+   * Google link). Their ID tokens are rejected afterwards (verifyIdToken
+   * checks that the user exists).
+   */
+  deleteUser: (uid: string) => Promise<DeleteUserOutcome>;
 };

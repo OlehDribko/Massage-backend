@@ -88,6 +88,8 @@ export const createProfileTestApp = (
       profiles: service,
       identityProvider: identities.provider,
       marketing: { repository: marketingRows.repository, service: marketingService },
+      // Account deletion needs PostgreSQL: test/integration/account-deletion.test.ts.
+      accountDeletion: { deleteOwn: () => Promise.reject(new Error("account deletion is not available in this test app")) },
       logger: logs.logger,
     }),
   );

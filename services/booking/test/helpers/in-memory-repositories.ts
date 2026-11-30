@@ -29,6 +29,7 @@ export const createInMemoryProfileRepository = () => {
           phoneE164: null,
           createdAt: now,
           updatedAt: now,
+          deletedAt: null,
           ...identityFields,
         });
       } else if (
@@ -49,6 +50,8 @@ export const createInMemoryProfileRepository = () => {
       return Promise.resolve(row);
     },
     findByFirebaseUid: (uid) => Promise.resolve(rows.get(uid) ?? null),
+    // Account deletion needs PostgreSQL (test/integration/account-deletion.test.ts).
+    isDeletedIdentity: () => Promise.resolve(false),
     updateOwnFields: (uid, changes) => {
       const existing = rows.get(uid);
       if (existing === undefined) {

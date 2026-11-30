@@ -1,8 +1,9 @@
 import type { Booking, BookingTimeChange, Prisma, PrismaClient, UserProfile } from "../../generated/prisma/client.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { idempotencyKeyReused } from "../../shared/http/idempotency-key.js";
-import { canCancelAppointment, canRescheduleAppointment } from "../access/policies.js";
+import { bookingReadiness, canCancelAppointment, canRescheduleAppointment } from "../access/policies.js";
 import { serviceNotFound } from "../catalog/catalog.service.js";
+import { accountDeleted } from "../profiles/deleted-identity.js";
 import { pricingAt } from "../catalog/pricing.js";
 import { checkStart, type UnavailableReason } from "../schedule/availability.js";
 import type { BookingRules } from "../schedule/booking-rules.js";
@@ -97,6 +98,23 @@ export const createBookingService = ({
         return { booking: previous, changed: false };
       }
 
+      // The client's profile as of now, locked against a concurrent account
+      // deletion (DELETE /api/me locks it FOR UPDATE): either the deletion
+      // waits and then sees this booking, or this waits and sees the deleted
+      // profile. FOR KEY SHARE does not block profile edits (name, phone).
+      await tx.$queryRaw<unknown[]>`SELECT 1 AS locked FROM "UserProfile" WHERE id = ${client.id}::uuid FOR KEY SHARE`;
+      const profile = await tx.userProfile.findUnique({ where: { id: client.id } });
+      if (profile === null || profile.deletedAt !== null) {
+        throw accountDeleted();
+      }
+      const readiness = bookingReadiness(profile);
+      if (!readiness.ready) {
+        throw new AppError(403, "Profile is not ready for booking", {
+          code: "BOOKING_NOT_READY",
+          details: { blockers: readiness.blockers },
+        });
+      }
+
       const service = await tx.service.findUnique({ where: { id: request.serviceId } });
       if (service === null) {
         throw serviceNotFound();
@@ -136,6 +154,12 @@ export const createBookingService = ({
             blockedUntil: occupiedUntil(endsAt),
             idempotencyKey,
             requestFingerprint: fingerprint,
+            // Contacts as of the booking, like the service snapshot: never
+            // changed afterwards (rescheduling, cancelling, profile edits,
+            // account deletion); only the retention purge clears them.
+            clientName: profile.name,
+            clientEmail: profile.email,
+            clientPhoneE164: profile.phoneE164,
             createdAt: current,
           },
           include: withHistory,
@@ -146,8 +170,8 @@ export const createBookingService = ({
         type: "booking.created",
         dedupeKey: `booking.created:${created.id}`,
         booking: created,
-        client,
-        actor: client,
+        client: profile,
+        actor: profile,
         timeZone: rules.timeZone,
         occurredAt: current,
       });

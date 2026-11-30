@@ -10,6 +10,7 @@ import { classifyTransactionFailure, isRetryableTransactionFailure } from "../..
 import { AppError } from "../../shared/errors/app-error.js";
 import { idempotencyKeyReused } from "../../shared/http/idempotency-key.js";
 import { bookingReadiness } from "../access/policies.js";
+import { accountDeleted } from "../profiles/deleted-identity.js";
 import { normalizePhoneNumber } from "../profiles/phone.js";
 import { recordGiftCardRequestCreated } from "./gift-card.events.js";
 import { ALLOWED_TRANSITIONS, type CreateGiftCardRequest, type GiftCardStatus } from "./gift-card.schema.js";
@@ -158,7 +159,12 @@ export const createGiftCardService = ({
 
     try {
       return await transaction(async (tx) => {
-        await tx.$queryRaw`SELECT 1 AS locked FROM "UserProfile" WHERE id = ${client.id}::uuid FOR UPDATE`;
+        // The same lock as DELETE /api/me: a deletion either commits first
+        // (refused here) or waits and then sees this open request.
+        const locked = await tx.$queryRaw<unknown[]>`SELECT 1 AS locked FROM "UserProfile" WHERE id = ${client.id}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
+        if (locked.length === 0) {
+          throw accountDeleted();
+        }
         const concurrent = await findByKey(tx, client.id, idempotencyKey);
         if (concurrent !== null) {
           return replay(concurrent, fingerprint);
@@ -209,7 +215,7 @@ export const createGiftCardService = ({
           },
           include: withHistory,
         });
-        await recordGiftCardRequestCreated(tx, created, timeZone);
+        await recordGiftCardRequestCreated(tx, created, contacts, timeZone);
         return { request: created, changed: true };
       });
     } catch (error) {
