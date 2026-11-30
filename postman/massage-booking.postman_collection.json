@@ -3098,7 +3098,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"consentTextVersion\": \"2026-10-28.fr.1\"\n}",
+              "raw": "{\n  \"consentTextVersion\": \"2026-11-30.fr.1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3197,7 +3197,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{marketingFormEmail}}\",\n  \"consentTextVersion\": \"2026-10-28.fr.1\"\n}",
+              "raw": "{\n  \"email\": \"{{marketingFormEmail}}\",\n  \"consentTextVersion\": \"2026-11-30.fr.1\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

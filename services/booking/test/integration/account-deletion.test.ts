@@ -4,6 +4,8 @@ import { z } from "zod";
 import { CALENDAR_LOCK_KEY } from "../../src/modules/schedule/calendar-transaction.js";
 import { deletedFirebaseUid } from "../../src/modules/profiles/deleted-identity.js";
 import { purgeExpiredDeletedProfiles } from "../../src/modules/profiles/retention-purge.js";
+import { parseBookingEvent } from "../../src/notifications/event-contract.js";
+import { planNewEvents } from "../../src/notifications/store.js";
 import { localDateTimeToInstant } from "../../src/modules/schedule/zoned-time.js";
 import { createDatabase, type Database } from "../../src/shared/database/database.js";
 import { identity } from "../helpers/fake-identity.js";
@@ -512,6 +514,51 @@ describe("DELETE /api/me: concurrency with a booking from another tab", () => {
   });
 });
 
+const STUDIO_EMAIL = "studio@example.invalid";
+
+/** Plans the notification emails of all outbox events and marks them sent (accepted), like the worker would. */
+const planAndSendAll = async () => {
+  await planNewEvents(database.prisma, { now: new Date(), studioEmail: STUDIO_EMAIL, limit: 100, studioDelayMs: 0 });
+  await stack.db.query(
+    "admin",
+    `UPDATE "NotificationDelivery" SET status = 'accepted', "acceptedAt" = now(), "completedAt" = now(), "resultCode" = 'accepted'
+     WHERE status IN ('pending', 'in_progress')`,
+  );
+};
+
+const eventRowSchema = z.object({
+  id: z.string(),
+  type: z.string(),
+  schemaVersion: z.number(),
+  aggregateType: z.string(),
+  aggregateId: z.string(),
+  occurredAt: z.date(),
+  payload: z.record(z.string(), z.unknown()),
+});
+const eventsOf = async (aggregateId: string) => {
+  const result = await stack.db.query(
+    "admin",
+    `SELECT id, type, "schemaVersion", "aggregateType", "aggregateId"::text, "occurredAt", payload FROM "OutboxEvent" WHERE "aggregateId" = '${aggregateId}' ORDER BY position`,
+  );
+  const rows: unknown = result.rows;
+  return z.array(eventRowSchema).parse(rows);
+};
+
+const deliveryRowSchema = z.object({ recipientRole: z.string(), recipientEmail: z.string().nullable(), status: z.string() });
+const deliveriesOf = async (aggregateId: string) => {
+  const result = await stack.db.query(
+    "admin",
+    `SELECT d."recipientRole"::text AS "recipientRole", d."recipientEmail", d.status::text AS status
+     FROM "NotificationDelivery" d JOIN "OutboxEvent" o ON o.id = d."eventId"
+     WHERE o."aggregateId" = '${aggregateId}' ORDER BY d."eventPosition", d."recipientRole"`,
+  );
+  const rows: unknown = result.rows;
+  return z.array(deliveryRowSchema).parse(rows);
+};
+
+const cancelByAdmin = (bookingId: string, reason: string) =>
+  request(stack.app).post(`/api/admin/bookings/${bookingId}/cancel`).set(bearer(users.admin)).send({ reason });
+
 describe("retention purge", () => {
   /** A client with a finished booking and a completed gift card request, then deleted at `deletedAt`. */
   const deletedClientWithHistory = async (deletedAt: string, startsAt = paris("2027-03-02", "10:00")) => {
@@ -519,10 +566,14 @@ describe("retention purge", () => {
     const booking = bookingIdOf(await book(client.token, serviceId, startsAt));
     const giftCard = giftCardIdOf(await requestGiftCard(client.token));
     expect((await setGiftCardStatus(giftCard, "completed")).status).toBe(200);
+    // Cancelled by the studio with a reason that names the client.
+    const cancelled = bookingIdOf(await book(client.token, serviceId, new Date(Date.parse(startsAt) + 3 * 3_600_000).toISOString()));
+    expect((await cancelByAdmin(cancelled, "Claire Ancienne est malade")).status).toBe(200);
+    await planAndSendAll();
     stack.setNow(deletedAt);
     expect((await deleteAccount(client.token)).status).toBe(204);
     stack.setNow(BASE_NOW);
-    return { client, booking, giftCard };
+    return { client, booking, giftCard, cancelled };
   };
 
   it("erases the contacts 731 days after the deletion, not earlier; keeps dates, prices and statuses; a repeat changes nothing", async () => {
@@ -538,13 +589,23 @@ describe("retention purge", () => {
     // Profiles deleted by earlier tests (shared database) count as expired
     // profiles too, but their bookings and requests were reset: only the
     // rows of this test can change.
-    expect(await purgeExpiredDeletedProfiles(database.prisma, before)).toMatchObject({ bookings: 0, giftCardRequests: 0 });
+    await planAndSendAll();
+    expect(await purgeExpiredDeletedProfiles(database.prisma, before)).toMatchObject({
+      bookings: 0,
+      giftCardRequests: 0,
+      outboxEvents: 0,
+      notificationDeliveries: 0,
+    });
     expect(await bookingRow(old.booking)).toMatchObject({ clientName: "Claire Ancienne" });
 
     const at = new Date(deletedMs + 731 * DAY);
     // Dry run: counts, changes nothing.
     const dryRun = await purgeExpiredDeletedProfiles(database.prisma, at, { dryRun: true });
-    expect(dryRun).toMatchObject({ cutoff: new Date(deletedAt), bookings: 1, giftCardRequests: 1 });
+    // 2 bookings (one cancelled with a reason), 1 request; events: 2 created + 1 cancelled + 1 gift card;
+    // emails to the client: one per booking event (the studio's are not the client's address).
+    expect(dryRun).toMatchObject({ cutoff: new Date(deletedAt), bookings: 2, giftCardRequests: 1, outboxEvents: 4, notificationDeliveries: 3 });
+    const eventsBefore = await eventsOf(old.booking);
+    expect(eventsBefore[0]?.payload).toMatchObject({ client: { name: "Claire Ancienne", email: old.client.email } });
     const expiredProfiles = await countRows(
       stack.db,
       `SELECT count(*)::int AS n FROM "UserProfile" WHERE "deletedAt" <= '${deletedAt}'`,
@@ -555,8 +616,10 @@ describe("retention purge", () => {
     expect(await purgeExpiredDeletedProfiles(database.prisma, at)).toEqual({
       cutoff: new Date(deletedAt),
       expiredProfiles,
-      bookings: 1,
+      bookings: 2,
       giftCardRequests: 1,
+      outboxEvents: 4,
+      notificationDeliveries: 3,
     });
     expect(await bookingRow(old.booking)).toEqual({
       clientName: null,
@@ -580,15 +643,93 @@ describe("retention purge", () => {
     expect(adminGiftCard.status).toBe(200);
     expect(adminGiftCard.body).toMatchObject({ giftCardRequest: { client: { name: null, email: null, phone: null }, description: null } });
 
+    expect(await bookingRow(old.cancelled)).toMatchObject({ clientName: null, status: "cancelled" });
+    const cancelledReason = await countRows(
+      stack.db,
+      `SELECT count(*)::int AS n FROM "Booking" WHERE id = '${old.cancelled}' AND "cancellationReason" IS NULL AND "cancelledAt" IS NOT NULL`,
+    );
+    expect(cancelledReason).toBe(1);
+
+    // Outbox: contacts and free texts gone; type, ids, dates, service and price stay.
+    const [created] = await eventsOf(old.booking);
+    expect(created).toMatchObject({
+      id: eventsBefore[0]?.id,
+      type: "booking.created",
+      schemaVersion: 1,
+      aggregateType: "booking",
+      aggregateId: old.booking,
+      occurredAt: eventsBefore[0]?.occurredAt,
+    });
+    expect(created?.payload).toEqual({
+      ...eventsBefore[0]?.payload,
+      client: { profileId: (await profileOf(old.client.uid)).id, name: null, email: null, phone: null },
+    });
+    // The scrubbed booking event still satisfies the consumer contract.
+    expect(created === undefined ? false : parseBookingEvent(created).ok).toBe(true);
+    const cancelledEvents = await eventsOf(old.cancelled);
+    expect(cancelledEvents.map((event) => event.type)).toEqual(["booking.created", "booking.cancelled"]);
+    expect(cancelledEvents[1]?.payload).toMatchObject({
+      bookingId: old.cancelled,
+      status: "cancelled",
+      client: { name: null, email: null, phone: null },
+      cancellation: { by: "admin", reason: null },
+      service: { name: "Massage 60", priceCents: 6500 },
+    });
+    const [giftEvent] = await eventsOf(old.giftCard);
+    expect(giftEvent?.type).toBe("gift_card_request.created");
+    expect(giftEvent?.payload).toMatchObject({
+      requestId: old.giftCard,
+      amountCents: 15000,
+      description: null,
+      client: { name: null, email: null, phone: null },
+    });
+    // Emails: the client's address is gone, the studio's stays, statuses stay.
+    for (const aggregate of [old.booking, old.cancelled]) {
+      for (const delivery of await deliveriesOf(aggregate)) {
+        expect(delivery.recipientEmail).toBe(delivery.recipientRole === "client" ? null : STUDIO_EMAIL);
+        expect(delivery.status).not.toBe("pending");
+      }
+    }
+    expect(await deliveriesOf(old.giftCard)).toEqual([{ recipientRole: "studio", recipientEmail: STUDIO_EMAIL, status: "accepted" }]);
+
     // Others are untouched.
+    for (const other of [keptBooking, recent.booking, recent.cancelled, recent.giftCard]) {
+      for (const event of await eventsOf(other)) {
+        expect(JSON.stringify(event.payload)).toMatch(/"email":"[^"]+@example\.invalid"/);
+      }
+    }
+    expect((await deliveriesOf(recent.booking)).find((delivery) => delivery.recipientRole === "client")?.recipientEmail).toBe(recent.client.email);
+    expect((await deliveriesOf(keptBooking)).find((delivery) => delivery.recipientRole === "client")?.recipientEmail).toBe(kept.email);
+    expect(await bookingRow(recent.cancelled)).toMatchObject({ clientName: "Claire Ancienne" });
     expect(await bookingRow(keptBooking)).toMatchObject({ clientName: "Claire Active", clientEmail: kept.email });
     expect(await bookingRow(recent.booking)).toMatchObject({ clientName: "Claire Ancienne", clientEmail: recent.client.email });
     expect(await giftCardRow(recent.giftCard)).toMatchObject({ clientEmail: recent.client.email });
 
     // Idempotent.
-    expect(await purgeExpiredDeletedProfiles(database.prisma, at)).toMatchObject({ expiredProfiles, bookings: 0, giftCardRequests: 0 });
-    expect(await purgeExpiredDeletedProfiles(database.prisma, new Date(at.getTime() + DAY))).toMatchObject({ bookings: 0, giftCardRequests: 0 });
+    const nothing = { bookings: 0, giftCardRequests: 0, outboxEvents: 0, notificationDeliveries: 0 };
+    expect(await purgeExpiredDeletedProfiles(database.prisma, at, { dryRun: true })).toMatchObject({ expiredProfiles, ...nothing });
+    expect(await purgeExpiredDeletedProfiles(database.prisma, at)).toMatchObject({ expiredProfiles, ...nothing });
+    expect(await purgeExpiredDeletedProfiles(database.prisma, new Date(at.getTime() + DAY))).toMatchObject(nothing);
     expect(await bookingRow(recent.booking)).toMatchObject({ clientName: "Claire Ancienne" });
+  });
+
+  it("leaves an event whose email is still being sent for a later run", async () => {
+    const deletedAt = "2027-03-05T12:00:00Z";
+    const old = await deletedClientWithHistory(deletedAt);
+    // A new studio email for the booking is waiting (e.g. a retry).
+    const [event] = await eventsOf(old.booking);
+    await stack.db.query(
+      "admin",
+      `UPDATE "NotificationDelivery" SET status = 'pending', "acceptedAt" = NULL, "completedAt" = NULL, "resultCode" = NULL
+       WHERE "eventId" = '${event?.id ?? ""}' AND "recipientRole" = 'studio'`,
+    );
+    const at = new Date(Date.parse(deletedAt) + 731 * DAY);
+    expect(await purgeExpiredDeletedProfiles(database.prisma, at)).toMatchObject({ bookings: 2, outboxEvents: 3, notificationDeliveries: 3 });
+    expect((await eventsOf(old.booking))[0]?.payload).toMatchObject({ client: { name: "Claire Ancienne", email: old.client.email } });
+
+    await planAndSendAll();
+    expect(await purgeExpiredDeletedProfiles(database.prisma, at)).toMatchObject({ bookings: 0, outboxEvents: 1, notificationDeliveries: 0 });
+    expect((await eventsOf(old.booking))[0]?.payload).toMatchObject({ client: { name: null, email: null, phone: null } });
   });
 
   it("the retention period is a parameter", async () => {
@@ -596,7 +737,12 @@ describe("retention purge", () => {
     const old = await deletedClientWithHistory(deletedAt);
     const now = new Date(Date.parse(deletedAt) + 30 * DAY);
     expect(await purgeExpiredDeletedProfiles(database.prisma, now, { retentionDays: 31 })).toMatchObject({ bookings: 0 });
-    expect(await purgeExpiredDeletedProfiles(database.prisma, now, { retentionDays: 30 })).toMatchObject({ bookings: 1, giftCardRequests: 1 });
+    expect(await purgeExpiredDeletedProfiles(database.prisma, now, { retentionDays: 30 })).toMatchObject({
+      bookings: 2,
+      giftCardRequests: 1,
+      outboxEvents: 4,
+      notificationDeliveries: 3,
+    });
     expect(await bookingRow(old.booking)).toMatchObject({ clientName: null });
     await expect(purgeExpiredDeletedProfiles(database.prisma, now, { retentionDays: 0 })).rejects.toThrow(RangeError);
   });

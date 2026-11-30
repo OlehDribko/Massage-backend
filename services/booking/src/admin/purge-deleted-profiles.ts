@@ -1,9 +1,11 @@
 // Retention purge of deleted accounts: erases the contacts kept in the
-// bookings and gift card requests of accounts deleted more than the
-// retention period ago (docs/auth-and-profiles.md, "Строк зберігання").
+// bookings, gift card requests, outbox events and client email deliveries of
+// accounts deleted more than the retention period ago
+// (docs/auth-and-profiles.md, "Строк зберігання").
 // Usage (dry run unless --apply):
 //   node dist/admin/purge-deleted-profiles.js [--apply]
-// Meant to run once a day as a one-off ECS task (no timer in the API).
+// Run by hand as a one-off task (weekly or monthly), like assign-role; no
+// automatic schedule yet, and no timer in the API.
 // Reads DATABASE_URL / DATABASE_SSL_MODE like the API (runtime role is enough)
 // and DELETED_ACCOUNT_RETENTION_DAYS (default 731, i.e. at least 2 years).
 import { parseArgs } from "node:util";
@@ -103,6 +105,8 @@ const main = async (): Promise<number> => {
         expiredProfiles: result.expiredProfiles,
         bookings: result.bookings,
         giftCardRequests: result.giftCardRequests,
+        outboxEvents: result.outboxEvents,
+        notificationDeliveries: result.notificationDeliveries,
         dryRun,
       },
       apply ? "retention purge done" : "dry run: nothing changed (add --apply)",
