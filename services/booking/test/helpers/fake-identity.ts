@@ -1,4 +1,5 @@
 import type {
+  DeleteUserOutcome,
   IdentityProvider,
   RevokeOutcome,
   VerifiedIdentity,
@@ -19,12 +20,17 @@ export const identity = (overrides: Partial<VerifiedIdentity> = {}): VerifiedIde
 /**
  * Identity provider for HTTP tests: a token is accepted if it was registered
  * with `issue`; any other token is "invalid". `outcomes` forces a failure.
+ * deleteUser behaves like Firebase: the user's tokens become "invalid"
+ * (unless `setDeleteOutcome("unavailable")`, then nothing changes).
  */
 export const createFakeIdentityProvider = () => {
   const tokens = new Map<string, VerifyOutcome>();
   const revoked: string[] = [];
   let revokeOutcome: RevokeOutcome = "revoked";
   let verifyCalls = 0;
+  let deleteOutcome: DeleteUserOutcome = "deleted";
+  const deleted: string[] = [];
+  const deleteAttempts: string[] = [];
 
   const provider: IdentityProvider = {
     verifyIdToken: (token) => {
@@ -36,6 +42,18 @@ export const createFakeIdentityProvider = () => {
         revoked.push(uid);
       }
       return Promise.resolve(revokeOutcome);
+    },
+    deleteUser: (uid) => {
+      deleteAttempts.push(uid);
+      if (deleteOutcome === "deleted") {
+        deleted.push(uid);
+        for (const [token, outcome] of tokens) {
+          if (outcome.ok && outcome.identity.uid === uid) {
+            tokens.set(token, { ok: false, reason: "invalid" });
+          }
+        }
+      }
+      return Promise.resolve(deleteOutcome);
     },
   };
 
@@ -51,6 +69,13 @@ export const createFakeIdentityProvider = () => {
       revokeOutcome = outcome;
     },
     revoked: () => [...revoked],
+    setDeleteOutcome: (outcome: DeleteUserOutcome) => {
+      deleteOutcome = outcome;
+    },
+    /** Uids removed from the provider. */
+    deleted: () => [...deleted],
+    /** Every deleteUser call, successful or not. */
+    deleteAttempts: () => [...deleteAttempts],
     verifyCalls: () => verifyCalls,
   };
 };

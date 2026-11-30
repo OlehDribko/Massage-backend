@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { FirebaseConfig } from "../../config/config.js";
 import { describeError, type Logger } from "../../logging/logger.js";
 import type {
+  DeleteUserOutcome,
   IdentityFailure,
   IdentityProvider,
   RevokeOutcome,
@@ -124,9 +125,24 @@ export const createFirebaseIdentityProvider = (
     }
   };
 
+  const deleteUser = async (uid: string): Promise<DeleteUserOutcome> => {
+    try {
+      await auth.deleteUser(uid);
+      return "deleted";
+    } catch (error) {
+      // Already gone (a retry after a lost response): the goal is reached.
+      if (errorCodeSchema.safeParse(error).data?.code === "auth/user-not-found") {
+        return "deleted";
+      }
+      logger.error({ error: describeError(error) }, "failed to delete the Firebase user");
+      return "unavailable";
+    }
+  };
+
   return {
     verifyIdToken,
     revokeAllSessions,
+    deleteUser,
     close: () => deleteApp(app),
   };
 };

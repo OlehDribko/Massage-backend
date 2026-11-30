@@ -47,7 +47,7 @@
 | `Service` | Послуга фіксованого каталогу: назва, `durationMinutes`, `priceCents` (звичайна ціна, цілі євроценти), `salePriceCents` + `saleEndsAt` (необов'язкова акція), `currency = 'EUR'`, `archivedAt` (доступність), тексти для клієнта: `description` (опис) і `features` (особливості, список) | 5–480 хв; ціна 0–10 000 000 центів; назва 1–120 символів; опис `NULL` або 1–2000 символів; особливостей ≤ 10, без порожніх; акція — обидва поля разом, `0 ≤ salePriceCents < priceCents` |
 | `WeeklyScheduleInterval` | Тижневий інтервал: `weekday` (ISO, 1 = пн … 7 = нд), `startMinute`–`endMinute` від місцевої півночі | `0 ≤ start < end ≤ 1440` |
 | `ScheduleException` + `ScheduleExceptionInterval` | Дата з власними інтервалами; без інтервалів — вихідний | те саме |
-| `Booking` | Запис зі **знімком послуги** (назва, тривалість, погоджена ціна — з урахуванням акції, активної в момент створення, — валюта), `startsAt`, `endsAt`, `blockedUntil = endsAt + 15 хв` (перерва), статус `confirmed`/`cancelled`, дані скасування, ключ ідемпотентності | `endsAt = startsAt + тривалість зі знімка`; `blockedUntil = endsAt + 15 хв` (`Booking_break_after_end`); узгоджені поля скасування; **`Booking_no_overlap`**: `EXCLUDE USING gist (tstzrange(startsAt, blockedUntil) WITH &&) WHERE status = 'confirmed'` |
+| `Booking` | Запис зі **знімком послуги** (назва, тривалість, погоджена ціна — з урахуванням акції, активної в момент створення, — валюта) і **знімком контактів клієнта** (`clientName`, `clientEmail`, `clientPhoneE164`, розділ «Знімок контактів клієнта»), `startsAt`, `endsAt`, `blockedUntil = endsAt + 15 хв` (перерва), статус `confirmed`/`cancelled`, дані скасування, ключ ідемпотентності | `endsAt = startsAt + тривалість зі знімка`; `blockedUntil = endsAt + 15 хв` (`Booking_break_after_end`); узгоджені поля скасування; **`Booking_no_overlap`**: `EXCLUDE USING gist (tstzrange(startsAt, blockedUntil) WITH &&) WHERE status = 'confirmed'` |
 | `BookingTimeChange` | Історія перенесень: попередній і новий час, хто й коли змінив | — |
 | `OutboxEvent` | Події для майбутніх листів (розділ 7) | унікальний `dedupeKey`; відомі типи; `schemaVersion ≥ 1` |
 
@@ -56,6 +56,16 @@
 - Перенесення зберігає послугу, погоджену ціну й тривалість.
 - Послугу, на яку є хоча б один запис, видалити не можна, лише зробити недоступною (`archivedAt`): нових записів на неї не буде, історія лишається.
 - Скасований запис звільняє час, але лишається в історії.
+
+### Знімок контактів клієнта (2026-11-30)
+
+- Під час створення запису в нього копіюються ім'я, e-mail і телефон із профілю — у тій самій транзакції, де перевіряється вільний час. Профіль читається під блокуванням рядка (`FOR KEY SHARE`), тому видалення облікового запису в цей момент або чекає й бачить новий запис, або вже відбулося, і тоді створення відхиляється (`403 ACCOUNT_DELETED`).
+- Потім знімок **не змінюється**: ні перенесенням, ні скасуванням, ні зміною профілю, ні видаленням облікового запису. Так само, як знімок послуги.
+- Адміністратор бачить контакти **зі знімка** (`client.name`, `client.email`, `client.phone`) і `client.deleted: true`, якщо клієнт видалив обліковий запис. `client.profileId` лишається.
+- Через 2 роки після видалення облікового запису знімок очищається (`null`) — [auth-and-profiles.md](auth-and-profiles.md), розділ 14.
+- Наявні записи заповнено міграцією `20261130120000_account_deletion_contact_snapshots` з тодішніх профілів (саме ці значення адмінка показувала й раніше).
+- Запис без жодного значення знімка може створити лише попередня версія API (під час відкату). Для нього адмінка показує поточний профіль; у видаленого профілю він порожній.
+- `ClientBookingView` знімка не містить: клієнт бачить власний профіль.
 
 ## 4. Конкурентність і атомарність
 
@@ -139,6 +149,7 @@ Content-Type: application/json
   "allowedActions": { "reschedule": true, "cancel": true },
   "history": [ { "type": "created", "at": "2027-03-01T06:00:00.000Z" } ],
   "createdAt": "2027-03-01T06:00:00.000Z",
+  "deadlines": { "rescheduleUntil": "2027-03-01T20:00:00.000Z", "cancelUntil": "2027-03-02T08:00:00.000Z" },
   "notification": { "event": "created", "status": "pending", "reason": null }
 } }
 ```
@@ -153,6 +164,12 @@ Content-Type: application/json
 
 `phase`: `upcoming` / `in_progress` / `finished` / `cancelled` (за серверним годинником). `allowedActions` — лише підказка; сервер перевіряє правила при кожному запиті.
 
+`deadlines` (лише у клієнтському вигляді, ISO UTC) — межі дій клієнта для показу в інтерфейсі:
+- `rescheduleUntil` = `startsAt` − 12 год (`rescheduleCutoffMinutes` з `BookingRules`);
+- `cancelUntil` = `startsAt`;
+- обидві межі **виключні**: дія можлива, доки зараз строго раніше межі;
+- для скасованого запису обидва `null`. Для завершеного вони в минулому. Чи дія можлива зараз, кажуть `allowedActions` і сервер.
+
 ### Адміністратор (`Authorization: Bearer …`, роль `admin`)
 
 | Запит | Відповідь |
@@ -166,7 +183,7 @@ Content-Type: application/json
 | `POST /api/admin/schedule/closures/reopen` `{ "dates": [ … ] }` | `200 { "timeZone", "days" }`: прибирає лише закриття; дати повертаються до свого графіка |
 | `PUT /api/admin/schedule/days` `{ "days": [ { "date": "2027-03-01", "intervals": [ { "start": "09:00", "end": "13:00" }, { "start": "14:00", "end": "20:30" } ] }, { "date": "2027-03-02", "closed": true }, { "date": "2027-03-03", "useWeekly": true } ] }` | `200 { "timeZone", "days" }` (години змінених дат) або `409 SCHEDULE_CONFLICT`. Кілька дат за раз — тиждень чи місяць, 1–62 дати, кожна не більше одного разу. Для кожної дати: свої години (1–6 інтервалів, різні для різних дат), вихідний або повернення до тижневого правила. **Усе або нічого:** конфлікт з активним записом хоча б в одній даті відхиляє всю зміну |
 | `DELETE /api/admin/schedule/exceptions/2027-03-08` | `200 { "date", "removed": true }`: повернення до тижневого правила (теж із перевіркою конфліктів) |
-| `GET /api/admin/bookings?date=2027-03-02` | `200 { "date", "timeZone", "bookings": [ { …запис…, "client": { "profileId", "name", "email", "phone" }, "notifications": [ … ] } ] }`: записи, що починаються в цю місцеву дату, усі статуси |
+| `GET /api/admin/bookings?date=2027-03-02` | `200 { "date", "timeZone", "bookings": [ { …запис…, "client": { "profileId", "name", "email", "phone", "deleted" }, "notifications": [ … ] } ] }` (контакти — знімок на момент бронювання, розділ «Знімок контактів клієнта»): записи, що починаються в цю місцеву дату, усі статуси |
 | `GET /api/admin/bookings?from=2027-03-01&to=2027-03-31` | `200 { "from", "to", "timeZone", "bookings": [ … ] }`: записи, що починаються в будь-яку місцеву дату діапазону (включно, до 62 дат — тиждень або місяць одним запитом), усі статуси, за часом початку. `date` разом із `from`/`to`, лише одна межа, зворотний або задовгий діапазон → `400 VALIDATION_FAILED` |
 | `GET /api/admin/bookings/:id` | `200 { "booking" }` з даними клієнта, історією й `notifications` — результати листів клієнту й студії для кожної зміни запису ([docs/notifications.md](notifications.md), розділ 11); `[]`, коли листи вимкнено |
 | `POST /api/admin/bookings/:id/cancel` `{ "reason"?: "…" }` | `200 { "booking", "changed" }` |
@@ -417,6 +434,7 @@ Content-Type: application/json
 | Атомарне перенесення; гонки перенесення/перенесення, перенесення/скасування, скасування/скасування, закриття дня/бронювання | — | так |
 | Outbox: одна подія на зміну, атомарність із записом, жодних подій для відхилених і повторних запитів | — | так |
 | Обмеження БД `Booking_no_overlap` і `Booking_end_matches_duration` проти прямого SQL | — | так |
+| Знімок контактів: заповнюється при створенні, не змінюється перенесенням, скасуванням і зміною профілю; адмін бачить знімок і `deleted`; `deadlines` клієнта (і `null` після скасування) | — | `account-deletion.test.ts` |
 
 Запуск: `npm test -w @massage/booking` і `npm run test:integration -w @massage/booking` (Docker).
 

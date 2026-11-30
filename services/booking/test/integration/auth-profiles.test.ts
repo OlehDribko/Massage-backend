@@ -463,6 +463,36 @@ describe("token rejection with the real Admin SDK (emulator)", () => {
     await provider.close();
   });
 
+  it("DELETE /api/me removes the Firebase user: the token stops working, a new sign-up is a new profile", async () => {
+    const user = await client.signUp("leaving@example.invalid", PASSWORD);
+    const first = await sync(user.idToken);
+    expect(first.status).toBe(200);
+
+    const deleted = await request(app).delete("/api/me").set("Authorization", `Bearer ${user.idToken}`);
+    expect(deleted.status).toBe(204);
+    // The Admin SDK checks that the user exists (checkRevoked): the old token is now invalid.
+    expect((await sync(user.idToken)).body).toMatchObject({ code: "INVALID_TOKEN" });
+    expect((await request(app).delete("/api/me").set("Authorization", `Bearer ${user.idToken}`)).status).toBe(401);
+
+    // Password and email are free again: a new Firebase user and a separate profile.
+    const again = await client.signUp("leaving@example.invalid", PASSWORD);
+    expect(again.localId).not.toBe(user.localId);
+    const second = await sync(again.idToken);
+    expect(second.status).toBe(200);
+    expect(idOf(second)).not.toBe(idOf(first));
+  });
+
+  it("deleteUser of a user that no longer exists counts as deleted", async () => {
+    const provider = createFirebaseIdentityProvider(
+      { projectId: EMULATOR_PROJECT_ID, credentials: { kind: "emulator", host: emulatorHost() } },
+      createCapturingLogger().logger,
+    );
+    const user = await client.signUp("twice@example.invalid", PASSWORD);
+    expect(await provider.deleteUser(user.localId)).toBe("deleted");
+    expect(await provider.deleteUser(user.localId)).toBe("deleted");
+    await provider.close();
+  });
+
   it("never writes tokens to logs", () => {
     // Any JWT-like value: two long base64url segments joined by a dot.
     const jwtLike = new RegExp(`[A-Za-z0-9_-]{${TOKEN_FRAGMENT_LENGTH},}\\.[A-Za-z0-9_-]{${TOKEN_FRAGMENT_LENGTH},}`);

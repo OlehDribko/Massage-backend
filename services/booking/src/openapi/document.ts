@@ -212,7 +212,10 @@ const authErrors = (): Record<string, Json> => ({
     { message: "ID token expired; refresh it and retry", code: "TOKEN_EXPIRED" },
     { message: "Session revoked; sign in again", code: "SESSION_REVOKED" },
   ]),
-  "403": errors("Firebase account disabled", [{ message: "Account disabled", code: "ACCOUNT_DISABLED" }]),
+  "403": errors("Firebase account disabled, or the account was deleted (DELETE /api/me; sign the user out)", [
+    { message: "Account disabled", code: "ACCOUNT_DISABLED" },
+    { message: "This account has been deleted; sign out", code: "ACCOUNT_DELETED" },
+  ]),
   "503": errors(
     "Firebase cannot be reached to verify the token",
     [{ message: "Authentication is temporarily unavailable; retry later", code: "AUTH_UNAVAILABLE", retryAfterSeconds: 5 }],
@@ -224,7 +227,10 @@ const authErrors = (): Record<string, Json> => ({
 const withAuth = (responses: Record<string, Json>, extra: Record<string, ErrorExample[]> = {}, retryAfter: string[] = []): Record<string, Json> => {
   const base = authErrors();
   const authExamples: Record<string, ErrorExample[]> = {
-    "403": [{ message: "Account disabled", code: "ACCOUNT_DISABLED" }],
+    "403": [
+      { message: "Account disabled", code: "ACCOUNT_DISABLED" },
+      { message: "This account has been deleted; sign out", code: "ACCOUNT_DELETED" },
+    ],
     "503": [{ message: "Authentication is temporarily unavailable; retry later", code: "AUTH_UNAVAILABLE", retryAfterSeconds: 5 }],
   };
   const merged: Record<string, Json> = { ...base, ...responses };
@@ -288,12 +294,14 @@ const BOOKING_EXAMPLE = {
   allowedActions: { reschedule: true, cancel: true },
   history: [{ type: "created", at: "2027-03-01T07:00:00.000Z" }],
   createdAt: "2027-03-01T07:00:00.000Z",
+  deadlines: { rescheduleUntil: "2027-03-01T20:00:00.000Z", cancelUntil: "2027-03-02T08:00:00.000Z" },
   notification: { event: "created", status: "accepted", reason: null },
 };
+const CANCELLED_DEADLINES = { rescheduleUntil: null, cancelUntil: null };
 const ADMIN_BOOKING_EXAMPLE = {
-  ...Object.fromEntries(Object.entries(BOOKING_EXAMPLE).filter(([key]) => key !== "notification")),
+  ...Object.fromEntries(Object.entries(BOOKING_EXAMPLE).filter(([key]) => key !== "notification" && key !== "deadlines")),
   allowedActions: { reschedule: false, cancel: true },
-  client: { profileId: PROFILE_ID, name: "Anna Example", email: "anna@example.invalid", phone: "+33612345678" },
+  client: { profileId: PROFILE_ID, name: "Anna Example", email: "anna@example.invalid", phone: "+33612345678", deleted: false },
   notifications: [
     {
       event: "created",
@@ -442,6 +450,7 @@ To try protected operations: obtain an ID token from your own Firebase session i
 - **Registered client**: role \`client\`, not anonymous. To book or reschedule, the email must be verified and the profile needs a name and a phone (\`bookingReadiness.blockers\` lists what is missing).
 - **Gift card requests** (\`POST /api/gift-card-requests\`): the same profile requirements as booking (\`GIFT_CARD_REQUEST_NOT_READY\` with the same \`blockers\`); guests cannot submit.
 - **Administrator**: role \`admin\` (assigned by the owner with a command, never through the API), not anonymous, **verified email**. Only administrators use \`/api/admin\`; they do not book for themselves.
+- **Deleting the account** (\`DELETE /api/me\`): registered clients only, once nothing is pending (no booking that has not ended, no open gift card request). Afterwards the identity gets \`403 ACCOUNT_DELETED\` (or \`401\` once Firebase has deleted the user) everywhere.
 
 Routes under \`/api/me\`, \`/api/bookings\`, \`/api/gift-card-requests\` and \`/api/admin\` exist only when Firebase is configured on the server; \`/api/marketing\` and \`POST /api/me/marketing/subscription\` only when marketing is enabled (otherwise \`404 NOT_FOUND\`).
 
@@ -468,11 +477,11 @@ Required on \`POST /api/bookings\`, \`POST /api/gift-card-requests\` and \`POST 
 Booking emails are separate from the booking status. \`accepted\` means **accepted by the email provider for sending, not delivered to the mailbox**. A failed email never cancels or changes the booking.
 
 ## retryAfterSeconds
-- In errors (also the \`Retry-After\` header, and in the message): \`AUTH_UNAVAILABLE\` (5 s), \`CALENDAR_BUSY\` (2 s), \`GIFT_CARD_REQUEST_BUSY\` (2 s), \`GIFT_CARD_REQUEST_LIMIT_REACHED\` (until the oldest of the client's requests of the last 24 h is 24 h old), \`CONFIRMATION_EMAIL_NOT_SENT\`: the remaining resend block of the address after a provider rate limit (until the provider's Retry-After, or 10 minutes), otherwise 60 s. A retry before that sends nothing and answers \`no_action\`.
+- In errors (also the \`Retry-After\` header, and in the message): \`AUTH_UNAVAILABLE\` (5 s), \`CALENDAR_BUSY\` (2 s), \`ACCOUNT_DELETION_BUSY\` (2 s), \`GIFT_CARD_REQUEST_BUSY\` (2 s), \`GIFT_CARD_REQUEST_LIMIT_REACHED\` (until the oldest of the client's requests of the last 24 h is 24 h old), \`CONFIRMATION_EMAIL_NOT_SENT\`: the remaining resend block of the address after a provider rate limit (until the provider's Retry-After, or 10 minutes), otherwise 60 s. A retry before that sends nothing and answers \`no_action\`.
 - In \`POST /api/me/marketing/subscription\` with \`outcome: "no_action"\`: seconds until "send again" may send a new confirmation email (10-minute interval after a sent email; after a provider rate limit, until the provider's Retry-After).
 
 ## Errors
-\`{ "message": "…", "code": "…" }\` plus fields of some codes (\`errors\`, \`blockers\`, \`reason\`, \`retryAfterSeconds\`, \`currentConsentTextVersion\`, \`conflicts\`). Unknown fields in request bodies are rejected (\`400 VALIDATION_FAILED\`). Malformed JSON: \`400 INVALID_JSON\`; body over 16 kB: \`413 PAYLOAD_TOO_LARGE\`; unknown route: \`404 NOT_FOUND\`.
+\`{ "message": "…", "code": "…" }\` plus fields of some codes (\`errors\`, \`blockers\`, \`reason\`, \`retryAfterSeconds\`, \`currentConsentTextVersion\`, \`conflicts\`, \`activeBookings\`, \`openGiftCardRequests\`). Unknown fields in request bodies are rejected (\`400 VALIDATION_FAILED\`). Malformed JSON: \`400 INVALID_JSON\`; body over 16 kB: \`413 PAYLOAD_TOO_LARGE\`; unknown route: \`404 NOT_FOUND\`.
 `.trim();
 
 const op = (operation: Operation): Operation => operation;
@@ -613,6 +622,38 @@ const paths = (): OpenApiDocument["paths"] => ({
           "200": ok("The updated profile", ref("ProfileView"), PROFILE_EXAMPLE),
           "400": errors("Invalid body", [validation("phone"), INVALID_JSON]),
           "404": errors("No profile yet", [{ message: "Profile not found; call POST /api/me/sync first", code: "PROFILE_NOT_FOUND" }]),
+        },
+      ),
+    }),
+    delete: op({
+      operationId: "deleteOwnAccount",
+      tags: ["Profile"],
+      summary: "Delete own account",
+      description:
+        "No body. Registered clients only: a guest (anonymous session) or an administrator gets `403 ACCOUNT_DELETION_FORBIDDEN` (an admin account is never deleted this way). **Refused** with `409 ACCOUNT_DELETION_BLOCKED` while the client has a confirmed booking that has not ended (upcoming or in progress: `activeBookings`) or a gift card request with status `new` or `in_progress` (`openGiftCardRequests`); nothing is cancelled automatically and nothing changes. The check and the deletion are one transaction: a booking made at the same time in another tab either blocks the deletion or is refused. **On success** (`204`): the profile's name, email and phone are erased and it is no longer linked to the Firebase user; bookings and gift card requests stay for the studio's history with the contacts copied at the time (erased 2 years later); the marketing subscription of the address is not changed (unsubscribe with the link in any offer email); then the Firebase user is deleted with its password and Google link, so all its ID tokens stop working. A new sign-up with the same email or Google account is a new, separate account. **Repeating**: after a `502` the same token can simply be sent again; the call finishes the deletion (`204`). After a complete deletion the old token is rejected (`401 INVALID_TOKEN`): treat that as already deleted and sign out. Meanwhile, other routes answer `403 ACCOUNT_DELETED` for this identity; `POST /api/me/sync` never recreates the profile.",
+      security: PROTECTED,
+      responses: withAuth(
+        {
+          "204": { description: "Deleted (also when a previous call had already erased the profile)" },
+          "409": errors("Active bookings or open gift card requests: nothing changed", [
+            {
+              message: "The account has active bookings or open gift card requests",
+              code: "ACCOUNT_DELETION_BLOCKED",
+              activeBookings: [
+                { id: BOOKING_ID, startsAt: "2027-03-02T08:00:00.000Z", endsAt: "2027-03-02T09:00:00.000Z", serviceName: "Massage example", phase: "upcoming" },
+              ],
+              openGiftCardRequests: [{ id: GIFT_CARD_ID, status: "in_progress", createdAt: "2027-03-01T07:00:00.000Z" }],
+            },
+          ]),
+          "502": errors("The profile was erased but Firebase could not delete the user: send the same request again (shown to the user as \"could not delete the account, try again\")", [
+            { message: "The account could not be deleted; retry", code: "ACCOUNT_DELETION_FAILED" },
+          ]),
+        },
+        {
+          "403": [
+            { message: "This account cannot be deleted here", code: "ACCOUNT_DELETION_FORBIDDEN" },
+          ],
+          "503": [{ message: "The account is busy; retry shortly", code: "ACCOUNT_DELETION_BUSY", retryAfterSeconds: 2 }],
         },
       ),
     }),
@@ -849,7 +890,7 @@ const paths = (): OpenApiDocument["paths"] => ({
       responses: withAuth(
         {
           "200": ok("Cancelled (or already)", object({ booking: ref("Booking"), changed: { type: "boolean" } }), {
-            booking: { ...BOOKING_EXAMPLE, status: "cancelled", phase: "cancelled" },
+            booking: { ...BOOKING_EXAMPLE, status: "cancelled", phase: "cancelled", deadlines: CANCELLED_DEADLINES },
             changed: true,
           }),
           "400": errors("Invalid body", [validation("x"), INVALID_JSON]),

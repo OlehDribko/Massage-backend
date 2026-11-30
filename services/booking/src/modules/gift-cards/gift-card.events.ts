@@ -31,6 +31,8 @@ export type GiftCardEventPayloadV1 = {
 export const recordGiftCardRequestCreated = async (
   tx: Prisma.TransactionClient,
   request: GiftCardRequest,
+  /** The snapshot just written (the columns are nullable only for the retention purge). */
+  contacts: { name: string; email: string; phone: string },
   timeZone: string,
 ): Promise<void> => {
   const payload: GiftCardEventPayloadV1 = {
@@ -43,9 +45,9 @@ export const recordGiftCardRequestCreated = async (
     preferredContactChannel: request.preferredContactChannel,
     client: {
       profileId: request.clientProfileId,
-      name: request.clientName,
-      email: request.clientEmail,
-      phone: request.clientPhone,
+      name: contacts.name,
+      email: contacts.email,
+      phone: contacts.phone,
     },
     createdAt: request.createdAt.toISOString(),
   };

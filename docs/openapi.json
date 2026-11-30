@@ -3,7 +3,7 @@
   "info": {
     "title": "Massage booking API",
     "version": "1.0.0",
-    "description": "Booking API of the massage studio (modular monolith, one application). All payloads are JSON.\n\n## Try it out runs real operations\n\"Try it out\" sends real requests to **this server**, in the environment you opened the page from: bookings are created, profiles and schedules change, emails can be sent. Use test accounts and test data.\n\n## Sign-in happens in Firebase, not in this API\nGoogle, email/password and anonymous (guest) sign-in are done by the frontend with the **Firebase Authentication client SDK**. This API has no sign-in, sign-up or password routes. It only receives the resulting **Firebase ID token** in `Authorization: Bearer <token>` and verifies it on every request (signature, project, expiry, revocation, disabled account).\n\nTo try protected operations: obtain an ID token from your own Firebase session in the frontend (`await auth.currentUser.getIdToken()`), click **Authorize** and paste it. ID tokens expire after about an hour. The page does not keep the token after a reload. Never paste tokens of other people.\n\n## Who may do what\n- **Public** (no token): catalogue, availability, health, the marketing subscription form and its email links. A token sent to a public route is ignored.\n- **Guest**: Firebase anonymous session. Has a profile (`POST /api/me/sync`), sees and cancels own bookings, but **cannot book** (`BOOKING_NOT_READY` with `anonymous_session`).\n- **Registered client**: role `client`, not anonymous. To book or reschedule, the email must be verified and the profile needs a name and a phone (`bookingReadiness.blockers` lists what is missing).\n- **Gift card requests** (`POST /api/gift-card-requests`): the same profile requirements as booking (`GIFT_CARD_REQUEST_NOT_READY` with the same `blockers`); guests cannot submit.\n- **Administrator**: role `admin` (assigned by the owner with a command, never through the API), not anonymous, **verified email**. Only administrators use `/api/admin`; they do not book for themselves.\n\nRoutes under `/api/me`, `/api/bookings`, `/api/gift-card-requests` and `/api/admin` exist only when Firebase is configured on the server; `/api/marketing` and `POST /api/me/marketing/subscription` only when marketing is enabled (otherwise `404 NOT_FOUND`).\n\n## Money\nInteger **euro cents**, currency `EUR` (8500 = 85,00 €).\n- `priceCents` — regular price; `effectivePriceCents` — price of a booking created **now**.\n- `salePriceCents` and `saleEndsAt` — only while a sale is active (server time strictly before `saleEndsAt`), otherwise both `null`. Exactly at `saleEndsAt` the regular price applies.\n- The price is decided by the server at the **moment the booking is created** (not the session date) and stored in the booking (`service.priceCents` of the booking). Rescheduling, the end of a sale and catalogue changes never change it. Prices in requests are not accepted.\n\n## Time\n- Requests: instants in ISO 8601 **with an offset** (`2027-03-02T08:00:00Z` or `2027-03-02T09:00:00+01:00`). Responses: UTC (`…Z`).\n- Business time zone: **Europe/Paris** (summer and winter time). Local dates are `YYYY-MM-DD`, local times `HH:MM`.\n- One minimum break of **15 minutes** between two sessions.\n- **Grid of starts:** every 15 minutes from the start of a free stretch: the start of a working interval, or the end of the previous session plus the break. The session must fit in the working interval (the break after the last session need not).\n- **Latest start 19:00** local time (inclusive).\n- A new start (booking or rescheduling) must be at least **12 h** from now and not later than the end of the local day **today + 45 days**.\n- **Rescheduling** by the client only while **more than 12 h** remain before the current start; the service and the agreed price stay.\n- **Cancelling** (client or admin) only **before the start**.\n\n## Idempotency-Key\nRequired on `POST /api/bookings`, `POST /api/gift-card-requests` and `POST /api/admin/schedule/blocks` (the same rules; below for bookings; for blocks see that operation): 8–128 characters `[A-Za-z0-9_-]` (a UUID fits), one per booking attempt of the client. A repeat with the same key and the same request returns the original booking (`200`, header `Idempotent-Replayed: true`) with its original price, even after a sale has ended; no second booking or event. The same key with a different request is `422 IDEMPOTENCY_KEY_REUSED`. Rescheduling and cancelling are idempotent without a key: a repeat answers `changed: false`.\n\n## Email status\nBooking emails are separate from the booking status. `accepted` means **accepted by the email provider for sending, not delivered to the mailbox**. A failed email never cancels or changes the booking.\n\n## retryAfterSeconds\n- In errors (also the `Retry-After` header, and in the message): `AUTH_UNAVAILABLE` (5 s), `CALENDAR_BUSY` (2 s), `GIFT_CARD_REQUEST_BUSY` (2 s), `GIFT_CARD_REQUEST_LIMIT_REACHED` (until the oldest of the client's requests of the last 24 h is 24 h old), `CONFIRMATION_EMAIL_NOT_SENT`: the remaining resend block of the address after a provider rate limit (until the provider's Retry-After, or 10 minutes), otherwise 60 s. A retry before that sends nothing and answers `no_action`.\n- In `POST /api/me/marketing/subscription` with `outcome: \"no_action\"`: seconds until \"send again\" may send a new confirmation email (10-minute interval after a sent email; after a provider rate limit, until the provider's Retry-After).\n\n## Errors\n`{ \"message\": \"…\", \"code\": \"…\" }` plus fields of some codes (`errors`, `blockers`, `reason`, `retryAfterSeconds`, `currentConsentTextVersion`, `conflicts`). Unknown fields in request bodies are rejected (`400 VALIDATION_FAILED`). Malformed JSON: `400 INVALID_JSON`; body over 16 kB: `413 PAYLOAD_TOO_LARGE`; unknown route: `404 NOT_FOUND`."
+    "description": "Booking API of the massage studio (modular monolith, one application). All payloads are JSON.\n\n## Try it out runs real operations\n\"Try it out\" sends real requests to **this server**, in the environment you opened the page from: bookings are created, profiles and schedules change, emails can be sent. Use test accounts and test data.\n\n## Sign-in happens in Firebase, not in this API\nGoogle, email/password and anonymous (guest) sign-in are done by the frontend with the **Firebase Authentication client SDK**. This API has no sign-in, sign-up or password routes. It only receives the resulting **Firebase ID token** in `Authorization: Bearer <token>` and verifies it on every request (signature, project, expiry, revocation, disabled account).\n\nTo try protected operations: obtain an ID token from your own Firebase session in the frontend (`await auth.currentUser.getIdToken()`), click **Authorize** and paste it. ID tokens expire after about an hour. The page does not keep the token after a reload. Never paste tokens of other people.\n\n## Who may do what\n- **Public** (no token): catalogue, availability, health, the marketing subscription form and its email links. A token sent to a public route is ignored.\n- **Guest**: Firebase anonymous session. Has a profile (`POST /api/me/sync`), sees and cancels own bookings, but **cannot book** (`BOOKING_NOT_READY` with `anonymous_session`).\n- **Registered client**: role `client`, not anonymous. To book or reschedule, the email must be verified and the profile needs a name and a phone (`bookingReadiness.blockers` lists what is missing).\n- **Gift card requests** (`POST /api/gift-card-requests`): the same profile requirements as booking (`GIFT_CARD_REQUEST_NOT_READY` with the same `blockers`); guests cannot submit.\n- **Administrator**: role `admin` (assigned by the owner with a command, never through the API), not anonymous, **verified email**. Only administrators use `/api/admin`; they do not book for themselves.\n- **Deleting the account** (`DELETE /api/me`): registered clients only, once nothing is pending (no booking that has not ended, no open gift card request). Afterwards the identity gets `403 ACCOUNT_DELETED` (or `401` once Firebase has deleted the user) everywhere.\n\nRoutes under `/api/me`, `/api/bookings`, `/api/gift-card-requests` and `/api/admin` exist only when Firebase is configured on the server; `/api/marketing` and `POST /api/me/marketing/subscription` only when marketing is enabled (otherwise `404 NOT_FOUND`).\n\n## Money\nInteger **euro cents**, currency `EUR` (8500 = 85,00 €).\n- `priceCents` — regular price; `effectivePriceCents` — price of a booking created **now**.\n- `salePriceCents` and `saleEndsAt` — only while a sale is active (server time strictly before `saleEndsAt`), otherwise both `null`. Exactly at `saleEndsAt` the regular price applies.\n- The price is decided by the server at the **moment the booking is created** (not the session date) and stored in the booking (`service.priceCents` of the booking). Rescheduling, the end of a sale and catalogue changes never change it. Prices in requests are not accepted.\n\n## Time\n- Requests: instants in ISO 8601 **with an offset** (`2027-03-02T08:00:00Z` or `2027-03-02T09:00:00+01:00`). Responses: UTC (`…Z`).\n- Business time zone: **Europe/Paris** (summer and winter time). Local dates are `YYYY-MM-DD`, local times `HH:MM`.\n- One minimum break of **15 minutes** between two sessions.\n- **Grid of starts:** every 15 minutes from the start of a free stretch: the start of a working interval, or the end of the previous session plus the break. The session must fit in the working interval (the break after the last session need not).\n- **Latest start 19:00** local time (inclusive).\n- A new start (booking or rescheduling) must be at least **12 h** from now and not later than the end of the local day **today + 45 days**.\n- **Rescheduling** by the client only while **more than 12 h** remain before the current start; the service and the agreed price stay.\n- **Cancelling** (client or admin) only **before the start**.\n\n## Idempotency-Key\nRequired on `POST /api/bookings`, `POST /api/gift-card-requests` and `POST /api/admin/schedule/blocks` (the same rules; below for bookings; for blocks see that operation): 8–128 characters `[A-Za-z0-9_-]` (a UUID fits), one per booking attempt of the client. A repeat with the same key and the same request returns the original booking (`200`, header `Idempotent-Replayed: true`) with its original price, even after a sale has ended; no second booking or event. The same key with a different request is `422 IDEMPOTENCY_KEY_REUSED`. Rescheduling and cancelling are idempotent without a key: a repeat answers `changed: false`.\n\n## Email status\nBooking emails are separate from the booking status. `accepted` means **accepted by the email provider for sending, not delivered to the mailbox**. A failed email never cancels or changes the booking.\n\n## retryAfterSeconds\n- In errors (also the `Retry-After` header, and in the message): `AUTH_UNAVAILABLE` (5 s), `CALENDAR_BUSY` (2 s), `ACCOUNT_DELETION_BUSY` (2 s), `GIFT_CARD_REQUEST_BUSY` (2 s), `GIFT_CARD_REQUEST_LIMIT_REACHED` (until the oldest of the client's requests of the last 24 h is 24 h old), `CONFIRMATION_EMAIL_NOT_SENT`: the remaining resend block of the address after a provider rate limit (until the provider's Retry-After, or 10 minutes), otherwise 60 s. A retry before that sends nothing and answers `no_action`.\n- In `POST /api/me/marketing/subscription` with `outcome: \"no_action\"`: seconds until \"send again\" may send a new confirmation email (10-minute interval after a sent email; after a provider rate limit, until the provider's Retry-After).\n\n## Errors\n`{ \"message\": \"…\", \"code\": \"…\" }` plus fields of some codes (`errors`, `blockers`, `reason`, `retryAfterSeconds`, `currentConsentTextVersion`, `conflicts`, `activeBookings`, `openGiftCardRequests`). Unknown fields in request bodies are rejected (`400 VALIDATION_FAILED`). Malformed JSON: `400 INVALID_JSON`; body over 16 kB: `413 PAYLOAD_TOO_LARGE`; unknown route: `404 NOT_FOUND`."
   },
   "servers": [
     {
@@ -529,7 +529,7 @@
             }
           },
           "403": {
-            "description": "Firebase account disabled",
+            "description": "Firebase account disabled, or the account was deleted (DELETE /api/me; sign the user out)",
             "content": {
               "application/json": {
                 "schema": {
@@ -540,6 +540,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   }
                 }
@@ -664,7 +670,7 @@
             }
           },
           "403": {
-            "description": "Firebase account disabled",
+            "description": "Firebase account disabled, or the account was deleted (DELETE /api/me; sign the user out)",
             "content": {
               "application/json": {
                 "schema": {
@@ -675,6 +681,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   }
                 }
@@ -883,7 +895,7 @@
             }
           },
           "403": {
-            "description": "Firebase account disabled",
+            "description": "Firebase account disabled, or the account was deleted (DELETE /api/me; sign the user out)",
             "content": {
               "application/json": {
                 "schema": {
@@ -894,6 +906,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   }
                 }
@@ -939,6 +957,176 @@
                       "message": "Authentication is temporarily unavailable; retry later",
                       "code": "AUTH_UNAVAILABLE",
                       "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteOwnAccount",
+        "tags": [
+          "Profile"
+        ],
+        "summary": "Delete own account",
+        "description": "No body. Registered clients only: a guest (anonymous session) or an administrator gets `403 ACCOUNT_DELETION_FORBIDDEN` (an admin account is never deleted this way). **Refused** with `409 ACCOUNT_DELETION_BLOCKED` while the client has a confirmed booking that has not ended (upcoming or in progress: `activeBookings`) or a gift card request with status `new` or `in_progress` (`openGiftCardRequests`); nothing is cancelled automatically and nothing changes. The check and the deletion are one transaction: a booking made at the same time in another tab either blocks the deletion or is refused. **On success** (`204`): the profile's name, email and phone are erased and it is no longer linked to the Firebase user; bookings and gift card requests stay for the studio's history with the contacts copied at the time (erased 2 years later); the marketing subscription of the address is not changed (unsubscribe with the link in any offer email); then the Firebase user is deleted with its password and Google link, so all its ID tokens stop working. A new sign-up with the same email or Google account is a new, separate account. **Repeating**: after a `502` the same token can simply be sent again; the call finishes the deletion (`204`). After a complete deletion the old token is rejected (`401 INVALID_TOKEN`): treat that as already deleted and sign out. Meanwhile, other routes answer `403 ACCOUNT_DELETED` for this identity; `POST /api/me/sync` never recreates the profile.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted (also when a previous call had already erased the profile)"
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "ACCOUNT_DELETION_FORBIDDEN": {
+                    "value": {
+                      "message": "This account cannot be deleted here",
+                      "code": "ACCOUNT_DELETION_FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Active bookings or open gift card requests: nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DELETION_BLOCKED": {
+                    "value": {
+                      "message": "The account has active bookings or open gift card requests",
+                      "code": "ACCOUNT_DELETION_BLOCKED",
+                      "activeBookings": [
+                        {
+                          "id": "8f0c2b1e-4a5d-4c6e-9f7a-1b2c3d4e5f60",
+                          "startsAt": "2027-03-02T08:00:00.000Z",
+                          "endsAt": "2027-03-02T09:00:00.000Z",
+                          "serviceName": "Massage example",
+                          "phase": "upcoming"
+                        }
+                      ],
+                      "openGiftCardRequests": [
+                        {
+                          "id": "5b6c7d8e-9f01-4a2b-8c3d-4e5f6a7b8c9d",
+                          "status": "in_progress",
+                          "createdAt": "2027-03-01T07:00:00.000Z"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The profile was erased but Firebase could not delete the user: send the same request again (shown to the user as \"could not delete the account, try again\")",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DELETION_FAILED": {
+                    "value": {
+                      "message": "The account could not be deleted; retry",
+                      "code": "ACCOUNT_DELETION_FAILED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  },
+                  "ACCOUNT_DELETION_BUSY": {
+                    "value": {
+                      "message": "The account is busy; retry shortly",
+                      "code": "ACCOUNT_DELETION_BUSY",
+                      "retryAfterSeconds": 2
                     }
                   }
                 }
@@ -1102,6 +1290,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "REGISTERED_ACCOUNT_REQUIRED": {
@@ -1293,6 +1487,12 @@
                       "code": "ACCOUNT_DISABLED"
                     }
                   },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
                   "EMAIL_NOT_VERIFIED": {
                     "value": {
                       "message": "Verify your email first",
@@ -1387,7 +1587,7 @@
             }
           },
           "403": {
-            "description": "Firebase account disabled",
+            "description": "Firebase account disabled, or the account was deleted (DELETE /api/me; sign the user out)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1398,6 +1598,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   }
                 }
@@ -1904,6 +2110,10 @@
                       }
                     ],
                     "createdAt": "2027-03-01T07:00:00.000Z",
+                    "deadlines": {
+                      "rescheduleUntil": "2027-03-01T20:00:00.000Z",
+                      "cancelUntil": "2027-03-02T08:00:00.000Z"
+                    },
                     "notification": {
                       "event": "created",
                       "status": "accepted",
@@ -1958,6 +2168,10 @@
                       }
                     ],
                     "createdAt": "2027-03-01T07:00:00.000Z",
+                    "deadlines": {
+                      "rescheduleUntil": "2027-03-01T20:00:00.000Z",
+                      "cancelUntil": "2027-03-02T08:00:00.000Z"
+                    },
                     "notification": {
                       "event": "created",
                       "status": "pending",
@@ -2060,6 +2274,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "BOOKING_NOT_READY": {
@@ -2234,6 +2454,10 @@
                         }
                       ],
                       "createdAt": "2027-03-01T07:00:00.000Z",
+                      "deadlines": {
+                        "rescheduleUntil": "2027-03-01T20:00:00.000Z",
+                        "cancelUntil": "2027-03-02T08:00:00.000Z"
+                      },
                       "notification": {
                         "event": "created",
                         "status": "accepted",
@@ -2282,7 +2506,7 @@
             }
           },
           "403": {
-            "description": "Firebase account disabled",
+            "description": "Firebase account disabled, or the account was deleted (DELETE /api/me; sign the user out)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2293,6 +2517,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   }
                 }
@@ -2400,6 +2630,10 @@
                       }
                     ],
                     "createdAt": "2027-03-01T07:00:00.000Z",
+                    "deadlines": {
+                      "rescheduleUntil": "2027-03-01T20:00:00.000Z",
+                      "cancelUntil": "2027-03-02T08:00:00.000Z"
+                    },
                     "notification": {
                       "event": "created",
                       "status": "accepted",
@@ -2447,7 +2681,7 @@
             }
           },
           "403": {
-            "description": "Firebase account disabled",
+            "description": "Firebase account disabled, or the account was deleted (DELETE /api/me; sign the user out)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2458,6 +2692,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   }
                 }
@@ -2610,6 +2850,10 @@
                       }
                     ],
                     "createdAt": "2027-03-01T07:00:00.000Z",
+                    "deadlines": {
+                      "rescheduleUntil": "2027-03-01T20:00:00.000Z",
+                      "cancelUntil": "2027-03-02T08:00:00.000Z"
+                    },
                     "notification": {
                       "event": "created",
                       "status": "accepted",
@@ -2701,6 +2945,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "BOOKING_NOT_READY": {
@@ -2889,6 +3139,10 @@
                       }
                     ],
                     "createdAt": "2027-03-01T07:00:00.000Z",
+                    "deadlines": {
+                      "rescheduleUntil": null,
+                      "cancelUntil": null
+                    },
                     "notification": {
                       "event": "created",
                       "status": "accepted",
@@ -2969,7 +3223,7 @@
             }
           },
           "403": {
-            "description": "Firebase account disabled",
+            "description": "Firebase account disabled, or the account was deleted (DELETE /api/me; sign the user out)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2980,6 +3234,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   }
                 }
@@ -3305,6 +3565,12 @@
                       "code": "ACCOUNT_DISABLED"
                     }
                   },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
                   "GIFT_CARD_REQUEST_NOT_READY": {
                     "value": {
                       "message": "Profile is not ready for a gift card request",
@@ -3495,6 +3761,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "FORBIDDEN": {
@@ -3721,6 +3993,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "FORBIDDEN": {
@@ -4002,6 +4280,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "FORBIDDEN": {
@@ -4352,6 +4636,12 @@
                       "code": "ACCOUNT_DISABLED"
                     }
                   },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
                   "FORBIDDEN": {
                     "value": {
                       "message": "Forbidden",
@@ -4595,6 +4885,12 @@
                       "code": "ACCOUNT_DISABLED"
                     }
                   },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
                   "FORBIDDEN": {
                     "value": {
                       "message": "Forbidden",
@@ -4805,6 +5101,12 @@
                       "code": "ACCOUNT_DISABLED"
                     }
                   },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
                   "FORBIDDEN": {
                     "value": {
                       "message": "Forbidden",
@@ -4990,6 +5292,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "FORBIDDEN": {
@@ -5255,6 +5563,12 @@
                       "code": "ACCOUNT_DISABLED"
                     }
                   },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
                   "FORBIDDEN": {
                     "value": {
                       "message": "Forbidden",
@@ -5463,6 +5777,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "FORBIDDEN": {
@@ -5695,6 +6015,12 @@
                       "code": "ACCOUNT_DISABLED"
                     }
                   },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
                   "FORBIDDEN": {
                     "value": {
                       "message": "Forbidden",
@@ -5887,6 +6213,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "FORBIDDEN": {
@@ -6084,6 +6416,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "FORBIDDEN": {
@@ -6319,6 +6657,12 @@
                       "code": "ACCOUNT_DISABLED"
                     }
                   },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
                   "FORBIDDEN": {
                     "value": {
                       "message": "Forbidden",
@@ -6519,6 +6863,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "FORBIDDEN": {
@@ -6740,7 +7090,8 @@
                         "profileId": "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
                         "name": "Anna Example",
                         "email": "anna@example.invalid",
-                        "phone": "+33612345678"
+                        "phone": "+33612345678",
+                        "deleted": false
                       },
                       "notifications": [
                         {
@@ -6842,6 +7193,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "FORBIDDEN": {
@@ -6959,7 +7316,8 @@
                       "profileId": "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
                       "name": "Anna Example",
                       "email": "anna@example.invalid",
-                      "phone": "+33612345678"
+                      "phone": "+33612345678",
+                      "deleted": false
                     },
                     "notifications": [
                       {
@@ -7034,6 +7392,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "FORBIDDEN": {
@@ -7194,7 +7558,8 @@
                       "profileId": "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
                       "name": "Anna Example",
                       "email": "anna@example.invalid",
-                      "phone": "+33612345678"
+                      "phone": "+33612345678",
+                      "deleted": false
                     },
                     "notifications": [
                       {
@@ -7302,6 +7667,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "FORBIDDEN": {
@@ -7609,6 +7980,12 @@
                       "code": "ACCOUNT_DISABLED"
                     }
                   },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
                   "FORBIDDEN": {
                     "value": {
                       "message": "Forbidden",
@@ -7797,6 +8174,12 @@
                     "value": {
                       "message": "Account disabled",
                       "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
                     }
                   },
                   "FORBIDDEN": {
@@ -8072,6 +8455,12 @@
                       "code": "ACCOUNT_DISABLED"
                     }
                   },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
                   "FORBIDDEN": {
                     "value": {
                       "message": "Forbidden",
@@ -8234,7 +8623,7 @@
             ]
           },
           "retryAfterSeconds": {
-            "description": "When to retry (also sent as the Retry-After header): AUTH_UNAVAILABLE, CALENDAR_BUSY, CONFIRMATION_EMAIL_NOT_SENT, GIFT_CARD_REQUEST_BUSY, GIFT_CARD_REQUEST_LIMIT_REACHED",
+            "description": "When to retry (also sent as the Retry-After header): AUTH_UNAVAILABLE, ACCOUNT_DELETION_BUSY, CALENDAR_BUSY, CONFIRMATION_EMAIL_NOT_SENT, GIFT_CARD_REQUEST_BUSY, GIFT_CARD_REQUEST_LIMIT_REACHED",
             "type": "integer"
           },
           "currentConsentTextVersion": {
@@ -8276,6 +8665,87 @@
                 "startsAt",
                 "endsAt",
                 "serviceName"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "activeBookings": {
+            "description": "ACCOUNT_DELETION_BLOCKED: confirmed bookings that have not ended (upcoming or in progress), earliest first; may be empty",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "startsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "endsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "serviceName": {
+                  "type": "string"
+                },
+                "phase": {
+                  "type": "string",
+                  "enum": [
+                    "upcoming",
+                    "in_progress"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "startsAt",
+                "endsAt",
+                "serviceName",
+                "phase"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "openGiftCardRequests": {
+            "description": "ACCOUNT_DELETION_BLOCKED: gift card requests still being handled, oldest first; may be empty",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "new",
+                    "in_progress"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "status",
+                "createdAt"
               ],
               "additionalProperties": false
             }
@@ -9490,6 +9960,49 @@
               "2027-03-02T08:00:00.000Z"
             ]
           },
+          "deadlines": {
+            "type": "object",
+            "properties": {
+              "rescheduleUntil": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Moment in UTC, ISO 8601 with Z",
+                    "examples": [
+                      "2027-03-02T08:00:00.000Z"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Rescheduling is possible while now is strictly before this moment (startsAt minus the reschedule cutoff, 12 h); null when cancelled"
+              },
+              "cancelUntil": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Moment in UTC, ISO 8601 with Z",
+                    "examples": [
+                      "2027-03-02T08:00:00.000Z"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Cancelling is possible while now is strictly before this moment (= startsAt); null when cancelled"
+              }
+            },
+            "required": [
+              "rescheduleUntil",
+              "cancelUntil"
+            ],
+            "additionalProperties": false,
+            "description": "Time limits of the client's own actions, for display. May lie in the past; allowedActions and the server decide"
+          },
           "notification": {
             "anyOf": [
               {
@@ -9515,6 +10028,7 @@
           "allowedActions",
           "history",
           "createdAt",
+          "deadlines",
           "notification"
         ],
         "additionalProperties": false
@@ -9825,15 +10339,21 @@
                   "string",
                   "null"
                 ]
+              },
+              "deleted": {
+                "type": "boolean",
+                "description": "The client has deleted their account (the snapshot stays until the retention purge)"
               }
             },
             "required": [
               "profileId",
               "name",
               "email",
-              "phone"
+              "phone",
+              "deleted"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "Contacts from the snapshot taken when the booking was created (not the current profile): later profile changes, rescheduling and cancelling do not touch it. null after the retention purge of a deleted account (2 years after deletion)"
           },
           "notifications": {
             "type": "array",
@@ -10048,13 +10568,22 @@
                 "format": "uuid"
               },
               "name": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "email": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "phone": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -10064,7 +10593,7 @@
               "phone"
             ],
             "additionalProperties": false,
-            "description": "Snapshot at submission (email from the verified identity; phone format-checked, NOT verified). Later profile changes do not touch it"
+            "description": "Snapshot at submission (email from the verified identity; phone format-checked, NOT verified). Later profile changes do not touch it. All null (and description null) after the retention purge of a deleted account (2 years after deletion)"
           },
           "updatedAt": {
             "type": "string",

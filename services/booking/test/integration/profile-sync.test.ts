@@ -77,7 +77,7 @@ describe("profile sync writes", () => {
     const first = await row();
     for (let i = 0; i < 5; i += 1) {
       const profile = await repository.syncIdentity(identity(), "Anna");
-      expect(profile.email).toBe("anna@example.invalid");
+      expect(profile?.email).toBe("anna@example.invalid");
     }
     const after = await row();
     expect(after.version).toBe(first.version);
@@ -88,7 +88,7 @@ describe("profile sync writes", () => {
     await repository.syncIdentity(identity(), "Anna");
     const before = await row();
     const profile = await repository.syncIdentity(identity({ emailVerified: true, issuedAt: later(60) }), "Anna");
-    expect(profile.emailVerified).toBe(true);
+    expect(profile?.emailVerified).toBe(true);
     const after = await row();
     expect(after.version).not.toBe(before.version);
     expect(after).toMatchObject({ emailVerified: true, issuedAt: later(60) });
@@ -98,7 +98,7 @@ describe("profile sync writes", () => {
     await repository.syncIdentity(identity({ emailVerified: true, issuedAt: later(60) }), "Anna");
     const before = await row();
     const profile = await repository.syncIdentity(identity({ emailVerified: false, issuedAt: T0 }), "Anna");
-    expect(profile.emailVerified).toBe(true);
+    expect(profile?.emailVerified).toBe(true);
     expect((await row()).version).toBe(before.version);
   });
 

@@ -33,6 +33,7 @@ const rejectingProvider: IdentityProvider = {
     return Promise.resolve({ ok: false, reason: "invalid" });
   },
   revokeAllSessions: () => Promise.resolve("unavailable"),
+  deleteUser: () => Promise.resolve("unavailable"),
 };
 
 const appFor = (config: AppConfig) =>

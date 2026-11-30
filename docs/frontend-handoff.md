@@ -16,6 +16,7 @@
 - Пряма підписка підтвердженого користувача (`outcome: "subscribed"` / `"already_subscribed"`) — у `develop` після PR про пряму підписку; до її деплою staging відповідає за старим правилом (`202 confirmation_sent` і для підтвердженого email).
 - Заявки на сертифікати (`/api/gift-card-requests`, `/api/admin/gift-card-requests`) — у `develop` після PR #55 і #54; до деплою й міграції staging відповідає `404 NOT_FOUND`.
 - Блоки зайнятості (`/api/admin/schedule/blocks`, поле `blocks` у `GET /api/admin/schedule/days`) — у гілці `feature/schedule-blocks`; до злиття, деплою й міграції `20261116120000_schedule_blocks` staging їх не має (`404 NOT_FOUND`, у днях немає `blocks`).
+- Видалення облікового запису (`DELETE /api/me`), знімок контактів у записах (`client.deleted` в адмінці) і `deadlines` у клієнтському записі — у гілці `feature/account-deletion`; до злиття, деплою й міграції `20261130120000_account_deletion_contact_snapshots` staging їх не має (`DELETE /api/me` → `404 NOT_FOUND`, полів немає). Контракт — розділ «Видалення облікового запису» нижче.
 - Інтерфейс має коректно працювати і з вимкненими функціями: `booking.notification` = `null`, `notifications` = `[]`, `marketingAvailable` = `false`, маршрути маркетингу → `404`.
 
 ## Інструкція для frontend-агента
@@ -198,6 +199,28 @@ cancelled = закрита (помилкова / дубль / відкликан
 Видалення й редагування заявок немає.
 
 Перевірка: unit-тести відображення станів; не покладайся на фіктивні дані замість контрактів; не вмикай маркетинг/листи на staging.
+```
+
+## Видалення облікового запису, знімок контактів, дедлайни (гілка `feature/account-deletion`)
+
+```text
+1. Клієнт видаляє свій обліковий запис: DELETE /api/me (Authorization: Bearer <ID token>; тіла немає).
+   Кнопку показуй лише зареєстрованому клієнту (profile.authState = "registered", role = "client"), з підтвердженням.
+   204 → firebase signOut(), очистити локальний стан, повідомлення про видалення.
+   409 ACCOUNT_DELETION_BLOCKED { activeBookings: [{ id, startsAt, endsAt, serviceName, phase: "upcoming"|"in_progress" }],
+       openGiftCardRequests: [{ id, status: "new"|"in_progress", createdAt }] } → нічого не змінено; покажи список
+       (записи можна скасувати самому, якщо allowedActions.cancel; сеанс, що триває, і заявки — чекати / звернутися до студії).
+   403 ACCOUNT_DELETION_FORBIDDEN → гість або адміністратор: цим шляхом не видаляється.
+   502 ACCOUNT_DELETION_FAILED → «Не вдалося видалити обліковий запис. Спробуйте ще раз»; повтор того самого запиту довершує видалення.
+   503 ACCOUNT_DELETION_BUSY { retryAfterSeconds } → повтор пізніше.
+   401 (INVALID_TOKEN) після успішного видалення — старий токен уже недійсний: трактуй як «уже видалено», signOut().
+   403 ACCOUNT_DELETED на будь-якому маршруті (зокрема POST /api/me/sync) → обліковий запис видалено: signOut(), не повторювати.
+   Підписка на розсилку при видаленні НЕ змінюється (відписка — за посиланням у листі); так і напиши в тексті підтвердження.
+2. Адмінка: AdminBooking.client = { profileId, name, email, phone, deleted } — контакти зі знімка на момент бронювання
+   (не поточний профіль). deleted: true → позначка «обліковий запис видалено». Через 2 роки після видалення name/email/phone = null.
+   AdminGiftCardRequest.client.name/email/phone і description можуть бути null (після того самого строку).
+3. Клієнтський запис: booking.deadlines = { rescheduleUntil, cancelUntil } (ISO UTC або null для скасованого).
+   «Перенести до …» / «Скасувати до …» — межі виключні; доступність кнопок і далі лише з allowedActions.
 ```
 
 ## Звіт про збій і X-Request-Id

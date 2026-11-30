@@ -14,6 +14,7 @@
 | `services/booking` → образ `booking-api`, ECS-сервіс `booking-api` | Весь HTTP-застосунок з усіма модулями, зокрема надсиланням листів | Ні — це і є моноліт. Назва папки `services/` — npm workspace, а не ознака мікросервісів |
 | Образ `booking-migrate`, одноразова задача ECS | Міграції Prisma і права ролі `booking_app` | Ні — допоміжний інструмент |
 | `dist/admin/assign-role.js` (той самий образ API) | Призначення ролі власником, одноразова команда | Ні |
+| `dist/admin/purge-deleted-profiles.js` (той самий образ API) | Строк зберігання: знеособлення історії видалених облікових записів через 2 роки. Одноразова команда; щоденний запуск — EventBridge Scheduler (ще не додано, [auth-and-profiles.md](auth-and-profiles.md), розділ 14) | Ні |
 | CI, ECR publish, Staging deploy | GitHub Actions | Ні |
 
 **Зовнішні провайдери** лишаються зовнішніми: Firebase Authentication (вхід), Neon (PostgreSQL), Brevo (пошта).
@@ -25,7 +26,7 @@
 | Модуль | Відповідальність | Таблиці (власник) | Маршрути |
 |---|---|---|---|
 | `modules/auth`, `integrations/firebase` | Перевірка Firebase ID token (з перевіркою відкликання), тип ідентичності | — | — |
-| `modules/profiles`, `admin/` | Профілі, ролі, синхронізація з токеном; призначення ролі — консольна команда | `UserProfile` | `/api/me` |
+| `modules/profiles`, `admin/` | Профілі, ролі, синхронізація з токеном, видалення облікового запису клієнтом і строк зберігання; призначення ролі й очищення за строком — консольні команди | `UserProfile` (пише знімки `Booking` і `GiftCardRequest` лише командою очищення) | `/api/me` |
 | `modules/access` | Політики й guards (`requireProfile`, `requireBookingClient`, `requireGiftCardClient`, `requireAdmin`) | — | — |
 | `modules/marketing`, `modules/email` | Маркетингова підписка з подвійним підтвердженням; маркетингові листи Brevo і токени дій | `MarketingSubscription` | `/api/marketing`, частина `/api/me/sync` |
 | `modules/catalog` | Фіксований каталог послуг, лише читання; змінюється міграціями даних | `Service` | `/api/services` |

@@ -20,6 +20,7 @@ import { createMarketingRepository } from "./modules/marketing/marketing.reposit
 import { createMarketingRouter } from "./modules/marketing/marketing.routes.js";
 import { createMarketingService } from "./modules/marketing/marketing.service.js";
 import { createNotificationStatusReader } from "./notifications/status.js";
+import { createAccountDeletionService } from "./modules/profiles/account-deletion.js";
 import { createProfileRepository } from "./modules/profiles/profile.repository.js";
 import { createProfileRouter } from "./modules/profiles/profile.routes.js";
 import { createProfileService } from "./modules/profiles/profile.service.js";
@@ -140,6 +141,7 @@ export const createApplication = ({
         profiles,
         identityProvider,
         marketing: { repository: marketingRepository, service: marketingService },
+        accountDeletion: createAccountDeletionService({ prisma: database.prisma, identityProvider, now, logger }),
         logger,
       }),
     );

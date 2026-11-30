@@ -1,5 +1,6 @@
 import type { AdminNotificationStatus, ClientNotificationStatus } from "../../notifications/status.js";
 import type { BookingRules } from "../schedule/booking-rules.js";
+import { minutesToMs } from "../schedule/zoned-time.js";
 import { cancellationAllowed, phaseOf, rescheduleAllowed, type BookingPhase } from "./booking.rules.js";
 import type { BookingWithClient } from "./booking.service.js";
 
@@ -31,6 +32,14 @@ type BookingViewBase = {
 
 export type ClientBookingView = BookingViewBase & {
   /**
+   * Time limits of the client's own actions (ISO, UTC), both exclusive: an
+   * action is possible while now < the limit. rescheduleUntil = startsAt −
+   * the reschedule cutoff (BookingRules); cancelUntil = startsAt. Both null
+   * for a cancelled booking. Informational: allowedActions and the server
+   * decide.
+   */
+  deadlines: { rescheduleUntil: string | null; cancelUntil: string | null };
+  /**
    * The client's own email about the latest change of this booking. Separate
    * from `status`: a failed email never changes the booking. null when
    * booking emails are off on this server.
@@ -39,7 +48,12 @@ export type ClientBookingView = BookingViewBase & {
 };
 
 export type AdminBookingView = BookingViewBase & {
-  client: { profileId: string; name: string | null; email: string | null; phone: string | null };
+  /**
+   * Contacts from the snapshot taken when the booking was created (not the
+   * current profile); null after the retention purge of a deleted account.
+   * deleted: the client has deleted their account.
+   */
+  client: { profileId: string; name: string | null; email: string | null; phone: string | null; deleted: boolean };
   /** Client and studio results for every change of the booking, oldest first; empty when emails are off. */
   notifications: AdminNotificationStatus[];
 };
@@ -94,7 +108,27 @@ export const toClientBookingView = (
   now: Date,
   rules: BookingRules,
   notification: ClientNotificationStatus | null = null,
-): ClientBookingView => ({ ...toBaseView(booking, now, rules), notification });
+): ClientBookingView => ({
+  ...toBaseView(booking, now, rules),
+  deadlines:
+    booking.status === "cancelled"
+      ? { rescheduleUntil: null, cancelUntil: null }
+      : {
+          rescheduleUntil: new Date(booking.startsAt.getTime() - minutesToMs(rules.rescheduleCutoffMinutes)).toISOString(),
+          cancelUntil: booking.startsAt.toISOString(),
+        },
+  notification,
+});
+
+/**
+ * Contacts shown to the admin: the booking's snapshot. A booking without any
+ * snapshot value was created by an API version from before snapshots (during
+ * a rollback); it shows the profile, which is empty once deleted.
+ */
+const clientContacts = (booking: BookingWithClient): { name: string | null; email: string | null; phone: string | null } =>
+  booking.clientName === null && booking.clientEmail === null && booking.clientPhoneE164 === null && booking.client.deletedAt === null
+    ? { name: booking.client.name, email: booking.client.email, phone: booking.client.phoneE164 }
+    : { name: booking.clientName, email: booking.clientEmail, phone: booking.clientPhoneE164 };
 
 export const toAdminBookingView = (
   booking: BookingWithClient,
@@ -105,11 +139,6 @@ export const toAdminBookingView = (
   ...toBaseView(booking, now, rules),
   // The client's own reschedule rights are not the admin's actions.
   allowedActions: { reschedule: false, cancel: booking.status === "confirmed" && cancellationAllowed(booking.startsAt, now) },
-  client: {
-    profileId: booking.client.id,
-    name: booking.client.name,
-    email: booking.client.email,
-    phone: booking.client.phoneE164,
-  },
+  client: { profileId: booking.client.id, ...clientContacts(booking), deleted: booking.client.deletedAt !== null },
   notifications,
 });

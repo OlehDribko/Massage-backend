@@ -35,8 +35,11 @@ export type GiftCardHistoryEntry = {
 };
 
 export type AdminGiftCardRequestView = GiftCardViewBase & {
-  /** Snapshot at submission; later profile changes do not touch it. Phone not verified. */
-  client: { profileId: string; name: string; email: string; phone: string };
+  /**
+   * Snapshot at submission; later profile changes do not touch it. Phone not
+   * verified. All null after the retention purge of a deleted account.
+   */
+  client: { profileId: string; name: string | null; email: string | null; phone: string | null };
   updatedAt: string;
   /** Statuses an admin may set next (UI hint; the server re-checks). */
   allowedStatuses: GiftCardStatus[];

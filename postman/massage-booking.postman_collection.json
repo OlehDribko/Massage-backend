@@ -1209,6 +1209,35 @@
           }
         },
         {
+          "name": "Profile: ⚠️⚠️ DELETE OWN ACCOUNT (irreversible)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 204 or an expected refusal (403/409)\", () => pm.expect([204, 403, 409]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "me"
+              ]
+            },
+            "description": "⚠️ DELETE /api/me (deleteOwnAccount). IRREVERSIBLE: erases the profile's name, email and phone and deletes the Firebase user of clientIdToken (password and Google link). Refused with 409 ACCOUNT_DELETION_BLOCKED while the account has a booking that has not ended or an open gift card request (see activeBookings / openGiftCardRequests); guests and admins get 403 ACCOUNT_DELETION_FORBIDDEN. Use only with a throwaway test account: the saved client tokens stop working afterwards (401) and the account has to be registered again."
+          }
+        },
+        {
           "name": "Bookings: ⚠️ create (Idempotency-Key)",
           "event": [
             {
