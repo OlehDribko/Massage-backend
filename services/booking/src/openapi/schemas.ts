@@ -56,9 +56,24 @@ export const errorSchema = z
       .optional()
       .meta({
         description:
-          "When to retry (also sent as the Retry-After header): AUTH_UNAVAILABLE, ACCOUNT_DELETION_BUSY, CALENDAR_BUSY, CONFIRMATION_EMAIL_NOT_SENT, GIFT_CARD_REQUEST_BUSY, GIFT_CARD_REQUEST_LIMIT_REACHED",
+          "When to retry (also sent as the Retry-After header): AUTH_UNAVAILABLE, ACCOUNT_DELETION_BUSY, CALENDAR_BUSY, CONFIRMATION_EMAIL_NOT_SENT, GIFT_CARD_REQUEST_BUSY, GIFT_CARD_REQUEST_LIMIT_REACHED, SALE_BUSY",
       }),
     currentConsentTextVersion: z.string().optional().meta({ description: "CONSENT_TEXT_OUTDATED: the version to show instead" }),
+    saleConflicts: z
+      .array(
+        z.strictObject({
+          itemIndex: z.int().nullable().meta({ description: "Index of the item in the batch (POST); null for PATCH" }),
+          serviceId: uuid,
+          serviceName: z.string(),
+          sale: z.strictObject({ id: uuid, salePriceCents: cents, startsOn: localDate, endsOn: localDate, startsAt: instant, endsAt: instant }),
+        }),
+      )
+      .optional()
+      .meta({ description: "SALE_OVERLAP: existing sales whose period overlaps the requested one (at most one sale per service at any moment)" }),
+    saleStatus: z
+      .enum(["scheduled", "active", "finished"])
+      .optional()
+      .meta({ description: "SALE_NOT_ACTIVE, SALE_ALREADY_STARTED: the sale's current status" }),
     conflicts: z
       .array(z.strictObject({ bookingId: uuid, startsAt: instant, endsAt: instant, serviceName: z.string() }))
       .optional()
@@ -108,10 +123,22 @@ export const publicServiceSchema = z
     features: z.array(z.string()).meta({ description: "Client-facing features (French, plain text) shown as a list, in order; empty when none" }),
     durationMinutes: z.int().meta({ description: "Length of the session, minutes" }),
     priceCents: cents.meta({ description: "Regular price, integer euro cents" }),
-    effectivePriceCents: cents.meta({ description: "Price of a booking created now: the sale price while a sale is active, otherwise priceCents" }),
-    salePriceCents: cents.nullable().meta({ description: "Only while a sale is active; otherwise null" }),
-    saleEndsAt: instant.nullable().meta({ description: "End of the active sale (UTC, exclusive); otherwise null" }),
+    effectivePriceCents: cents.meta({ description: "Price of a visit starting now: the sale price while a seasonal sale is active, otherwise priceCents" }),
+    salePriceCents: cents.nullable().meta({ description: "Only while a sale is active now; otherwise null" }),
+    saleEndsAt: instant.nullable().meta({ description: "End of the sale active now (UTC, exclusive); otherwise null" }),
     currency: z.literal("EUR"),
+    sales: z
+      .array(
+        z.strictObject({
+          salePriceCents: cents,
+          startsAt: instant.meta({ description: "Start of the period (00:00 Paris of its first date), inclusive" }),
+          endsAt: instant.meta({ description: "End of the period (24:00 Paris of its last date, or the moment it was ended early), exclusive" }),
+        }),
+      )
+      .meta({
+        description:
+          "Active and upcoming seasonal sales (\"Offre de saison\") overlapping the booking horizon, by start. A visit whose start lies in [startsAt, endsAt) costs salePriceCents; use it to show the price of the chosen day",
+      }),
   })
   .meta({
     id: "Service",
@@ -125,8 +152,12 @@ export const publicServiceSchema = z
         priceCents: 8500,
         effectivePriceCents: 6900,
         salePriceCents: 6900,
-        saleEndsAt: "2026-11-30T23:00:00.000Z",
+        saleEndsAt: "2026-12-31T23:00:00.000Z",
         currency: "EUR",
+        sales: [
+          { salePriceCents: 6900, startsAt: "2026-11-30T23:00:00.000Z", endsAt: "2026-12-31T23:00:00.000Z" },
+          { salePriceCents: 7500, startsAt: "2027-01-09T23:00:00.000Z", endsAt: "2027-01-12T23:00:00.000Z" },
+        ],
       },
     ],
   });
@@ -293,8 +324,16 @@ const bookingBase = {
   startsAt: instant,
   endsAt: instant,
   service: z
-    .strictObject({ id: uuid, name: z.string(), durationMinutes: z.int(), priceCents: cents, currency: z.string() })
-    .meta({ description: "Snapshot taken when the booking was created: priceCents is the agreed price (the sale price if a sale was active then). Never changed afterwards (rescheduling, end of a sale, catalogue changes)" }),
+    .strictObject({
+      id: uuid,
+      name: z.string(),
+      durationMinutes: z.int(),
+      priceCents: cents.meta({ description: "What the visit costs: the seasonal sale price when a sale of the service covers startsAt, otherwise regularPriceCents. Decided when read: rescheduling, or a change, early end or deletion of the sale changes it. Paid on site" }),
+      regularPriceCents: cents.meta({ description: "Regular price when the booking was created (snapshot)" }),
+      salePriceCents: cents.nullable().meta({ description: "The sale price applied to this visit; null when no sale covers its start" }),
+      currency: z.string(),
+    })
+    .meta({ description: "Name, duration and regular price are a snapshot taken when the booking was created (catalogue changes do not alter them); priceCents follows the seasonal sales" }),
   payment: z.literal("on_site").meta({ description: "Paid at the studio; no online payment" }),
   cancellation: z.strictObject({ by: z.enum(["client", "admin"]), at: instant, reason: z.string().nullable() }).nullable(),
   allowedActions: z
@@ -415,6 +454,61 @@ export const adminGiftCardRequestListSchema = z
     giftCardRequests: z.array(adminGiftCardRequestSchema).meta({ description: "Newest first" }),
   })
   .meta({ id: "AdminGiftCardRequestList" });
+
+// --- Admin seasonal sales -------------------------------------------------------
+
+export const adminSaleSchema = z
+  .strictObject({
+    id: uuid,
+    serviceId: uuid,
+    salePriceCents: cents.meta({ description: "Sale price, integer euro cents (> 0 and below the regular price when set)" }),
+    startsOn: localDate.meta({ description: "First date (Europe/Paris), inclusive: from 00:00" }),
+    endsOn: localDate.meta({ description: "Last date (Europe/Paris), inclusive: until 24:00 (the date of the early end when ended early)" }),
+    startsAt: instant.meta({ description: "Start of the period, inclusive" }),
+    endsAt: instant.meta({ description: "End of the period, exclusive (the moment of the early end when ended early)" }),
+    status: z.enum(["scheduled", "active", "finished"]).meta({ description: "By the server clock: not started, running, over" }),
+    endedEarlyAt: instant.nullable().meta({ description: "When the admin ended it early; otherwise null" }),
+    createdByProfileId: uuid.nullable().meta({ description: "Admin who created it; null for a sale copied from the old service sale fields by the migration" }),
+    updatedByProfileId: uuid.nullable().meta({ description: "Admin who last changed it; null as above" }),
+    createdAt: instant,
+    updatedAt: instant,
+  })
+  .meta({ id: "AdminSale" });
+
+export const adminServiceSchema = z
+  .strictObject({
+    id: uuid,
+    name: z.string(),
+    durationMinutes: z.int(),
+    priceCents: cents.meta({ description: "Regular price, integer euro cents" }),
+    currency: z.literal("EUR"),
+    sales: z.array(adminSaleSchema).meta({ description: "All sales of the service (active, scheduled, finished), oldest first" }),
+  })
+  .meta({ id: "AdminService" });
+
+export const adminServiceListSchema = z
+  .strictObject({ timeZone: z.literal("Europe/Paris"), services: z.array(adminServiceSchema).meta({ description: "Bookable (not archived) services by name" }) })
+  .meta({ id: "AdminServiceList" });
+
+export const adminSaleBatchResultSchema = z
+  .strictObject({ timeZone: z.literal("Europe/Paris"), sales: z.array(adminSaleSchema).meta({ description: "In the order of the items" }) })
+  .meta({ id: "AdminSaleBatchResult" });
+
+export const adminSaleResultSchema = z
+  .strictObject({ timeZone: z.literal("Europe/Paris"), sale: adminSaleSchema })
+  .meta({ id: "AdminSaleResult" });
+
+export const adminSaleUpdateResultSchema = z
+  .strictObject({
+    timeZone: z.literal("Europe/Paris"),
+    sale: adminSaleSchema,
+    changed: z.boolean().meta({ description: "false: the sale already had these values, nothing was written" }),
+  })
+  .meta({ id: "AdminSaleUpdateResult" });
+
+export const adminSaleDeletedSchema = z
+  .strictObject({ id: uuid, deleted: z.literal(true) })
+  .meta({ id: "AdminSaleDeleted" });
 
 // --- Admin schedule -------------------------------------------------------------
 

@@ -42,20 +42,20 @@ enum UserRole {
 // signInProvider) are copied only from verified Firebase ID tokens; role only
 // by the owner-run assign-role command; name and phone by the user.
 model UserProfile {
-  id               String   @id @default(uuid()) @db.Uuid
-  firebaseUid      String   @unique
-  role             UserRole @default(client)
+  id               String    @id @default(uuid()) @db.Uuid
+  firebaseUid      String    @unique
+  role             UserRole  @default(client)
   name             String?
   email            String?
-  emailVerified    Boolean  @default(false)
+  emailVerified    Boolean   @default(false)
   isAnonymous      Boolean
   signInProvider   String
   // E.164, not verified (no SMS); never used for sign-in or recovery.
   phoneE164        String?
   // `iat` of the newest ID token applied; older tokens never overwrite newer data.
   identityIssuedAt DateTime
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
   // Set when the client deleted their account (DELETE /api/me): name, email
   // and phone are cleared and firebaseUid is replaced by a tombstone
   // ("deleted:" + SHA-256 of the old uid), so the old identity can never
@@ -68,6 +68,9 @@ model UserProfile {
   giftCardRequestStatusChanges GiftCardRequestStatusChange[]
   scheduleBlocks               ScheduleBlock[]
   scheduleBlockRequests        ScheduleBlockRequest[]
+  serviceSalesCreated          ServiceSale[]                 @relation("ServiceSaleCreatedBy")
+  serviceSalesUpdated          ServiceSale[]                 @relation("ServiceSaleUpdatedBy")
+  serviceSaleRequests          ServiceSaleRequest[]
 }
 
 enum MarketingConsentSource {
@@ -134,9 +137,10 @@ model Service {
   durationMinutes Int
   // Regular price in integer euro cents.
   priceCents      Int
-  // Optional sale (both set or both null, DB checks): active while the
-  // server time is strictly before saleEndsAt (UTC). Set and changed by data
-  // migrations only; expired values stay (activity is decided per request).
+  // DEPRECATED (2026-12-01): the old single sale of a service. Moved to
+  // ServiceSale by migration 20261201120000_service_sales and no longer read
+  // by this version; kept (with its checks) so that older API versions keep
+  // working during rollout and after a rollback. Drop in a later release.
   salePriceCents  Int?
   saleEndsAt      DateTime? @db.Timestamptz(3)
   currency        String    @default("EUR")
@@ -145,6 +149,51 @@ model Service {
   updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
 
   bookings Booking[]
+  sales    ServiceSale[]
+}
+
+// Seasonal sale ("Offre de saison"): a lower price of one service for a
+// period [startsAt, endsAt), computed from local dates in the studio time
+// zone (00:00 of the first date to 24:00 of the last). The price of a visit
+// is decided by its start (bookings/pricing in src/modules/catalog/pricing.ts),
+// so changing, ending or deleting a sale changes the price of future visits.
+// At most one sale per service at any moment: checked in the writing
+// transaction under a row lock of the service (FOR UPDATE), the only writer
+// being the admin API. Written only by /api/admin/service-sales.
+model ServiceSale {
+  id                 String       @id @default(uuid()) @db.Uuid
+  serviceId          String       @db.Uuid
+  service            Service      @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  // Integer euro cents, > 0 and below Service.priceCents when created or changed (API).
+  salePriceCents     Int
+  startsAt           DateTime     @db.Timestamptz(3)
+  endsAt             DateTime     @db.Timestamptz(3)
+  // Set when the admin ended the sale before its planned end (endsAt = that moment).
+  endedEarlyAt       DateTime?    @db.Timestamptz(3)
+  // The admin who created / last changed the sale; null only for a sale
+  // copied from the old Service sale fields by the migration.
+  createdByProfileId String?      @db.Uuid
+  createdBy          UserProfile? @relation("ServiceSaleCreatedBy", fields: [createdByProfileId], references: [id], onDelete: Restrict)
+  updatedByProfileId String?      @db.Uuid
+  updatedBy          UserProfile? @relation("ServiceSaleUpdatedBy", fields: [updatedByProfileId], references: [id], onDelete: Restrict)
+  createdAt          DateTime     @db.Timestamptz(3)
+  updatedAt          DateTime     @db.Timestamptz(3)
+
+  @@index([serviceId, startsAt])
+  @@index([endsAt])
+}
+
+// Idempotency-Key of a batch creating sales (POST /api/admin/service-sales):
+// a repeat returns the sales it created (those that still exist).
+model ServiceSaleRequest {
+  adminProfileId     String      @db.Uuid
+  admin              UserProfile @relation(fields: [adminProfileId], references: [id], onDelete: Restrict)
+  idempotencyKey     String
+  requestFingerprint String
+  saleIds            String[]    @db.Uuid
+  createdAt          DateTime    @db.Timestamptz(3)
+
+  @@id([adminProfileId, idempotencyKey])
 }
 
 // Recurring weekly working interval in local time: minutes since local

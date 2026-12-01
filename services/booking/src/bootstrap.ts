@@ -14,6 +14,8 @@ import { createAdminGiftCardRouter, createClientGiftCardRouter } from "./modules
 import { createGiftCardService } from "./modules/gift-cards/gift-card.service.js";
 import { createPublicCatalogRouter } from "./modules/catalog/catalog.routes.js";
 import { createCatalogService } from "./modules/catalog/catalog.service.js";
+import { createAdminServiceSalesRouter, createAdminServicesRouter } from "./modules/catalog/service-sale.routes.js";
+import { createServiceSaleService } from "./modules/catalog/service-sale.service.js";
 import { createBrevoMarketingMailer, type MarketingMailer } from "./modules/email/service/email.service.js";
 import { createActionTokenService } from "./modules/email/tokens/action-token.service.js";
 import { createMarketingRepository } from "./modules/marketing/marketing.repository.js";
@@ -102,7 +104,7 @@ export const createApplication = ({
   const now = overrides.now ?? (() => new Date());
   const rules = overrides.bookingRules ?? DEFAULT_BOOKING_RULES;
   const calendar = createCalendarTransaction(database.prisma);
-  const catalog = createCatalogService({ prisma: database.prisma });
+  const catalog = createCatalogService({ prisma: database.prisma, timeZone: rules.timeZone, horizonDays: rules.horizonDays });
   api.use(
     "/services/:serviceId/availability",
     createPublicAvailabilityRouter({ prisma: database.prisma, catalog, rules, now }),
@@ -191,6 +193,10 @@ export const createApplication = ({
     );
     admin.use("/bookings", createAdminBookingRouter({ bookings, rules, now, notificationStatus }));
     admin.use("/gift-card-requests", createAdminGiftCardRouter({ giftCards, notificationStatus }));
+    // Seasonal sales: own transaction with row locks of the services, not the calendar lock.
+    const sales = createServiceSaleService({ prisma: database.prisma, timeZone: rules.timeZone, now });
+    admin.use("/services", createAdminServicesRouter({ sales, timeZone: rules.timeZone, now }));
+    admin.use("/service-sales", createAdminServiceSalesRouter({ sales, timeZone: rules.timeZone, now }));
     api.use("/admin", authenticate, guards.requireAdmin, admin);
   }
 

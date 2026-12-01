@@ -29,7 +29,7 @@
 | `modules/profiles`, `admin/` | Профілі, ролі, синхронізація з токеном, видалення облікового запису клієнтом і строк зберігання; призначення ролі й очищення за строком — консольні команди | `UserProfile` (пише знімки `Booking` і `GiftCardRequest` лише командою очищення) | `/api/me` |
 | `modules/access` | Політики й guards (`requireProfile`, `requireBookingClient`, `requireGiftCardClient`, `requireAdmin`) | — | — |
 | `modules/marketing`, `modules/email` | Маркетингова підписка з подвійним підтвердженням; маркетингові листи Brevo і токени дій | `MarketingSubscription` | `/api/marketing`, частина `/api/me/sync` |
-| `modules/catalog` | Фіксований каталог послуг, лише читання; змінюється міграціями даних | `Service` | `/api/services` |
+| `modules/catalog` | Фіксований каталог послуг (змінюється міграціями даних); сезонні акції (адмін) і ціна візиту за датою (`pricing.ts`) | `Service` (лише читання), `ServiceSale`, `ServiceSaleRequest` | `/api/services`, `/api/admin/services`, `/api/admin/service-sales` |
 | `modules/schedule` | Тижневий графік, винятки, доступність, **транзакція календаря** (advisory lock) | `WeeklyScheduleInterval`, `ScheduleException*` | `/api/services/:id/availability`, `/api/admin/schedule` |
 | `modules/bookings` | Бронювання, перенесення, скасування, **outbox-подія в тій самій транзакції** | `Booking`, `BookingTimeChange`, `OutboxEvent` | `/api/bookings`, `/api/admin/bookings` |
 | `modules/gift-cards` | Заявки на подарункові сертифікати (ручне опрацювання), статуси з історією; outbox-подія в тій самій транзакції, **без** блокування календаря ([gift-card-requests.md](gift-card-requests.md)) | `GiftCardRequest`, `GiftCardRequestStatusChange`; пише `OutboxEvent` | `/api/gift-card-requests`, `/api/admin/gift-card-requests` |

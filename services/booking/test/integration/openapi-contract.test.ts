@@ -4,6 +4,11 @@ import { z } from "zod";
 import { localDateTimeToInstant } from "../../src/modules/schedule/zoned-time.js";
 import {
   adminBookingSchema,
+  adminSaleBatchResultSchema,
+  adminSaleDeletedSchema,
+  adminSaleResultSchema,
+  adminSaleUpdateResultSchema,
+  adminServiceListSchema,
   adminGiftCardRequestListSchema,
   adminGiftCardRequestSchema,
   availabilitySchema,
@@ -51,12 +56,45 @@ afterAll(async () => {
 describe("documented responses (catalogue, availability, bookings, administration)", () => {
   it("match real responses", async () => {
     const serviceId = await insertService(stack.db, { name: "Massage example", durationMinutes: 60, priceCents: 8500 });
-    await stack.db.query(
-      "migrator",
-      `UPDATE "Service" SET "salePriceCents" = 6900, "saleEndsAt" = '2027-03-10T23:00:00Z' WHERE id = '${serviceId}'`,
-    );
     const admin = bearer(users.admin);
     const anna = bearer(users.clientA);
+
+    // Seasonal sales (admin): one running now, one to change, end and delete.
+    const sales = adminSaleBatchResultSchema.parse(
+      (
+        await request(stack.app)
+          .post("/api/admin/service-sales")
+          .set(admin)
+          .set("Idempotency-Key", "contract-sale-0001")
+          .send({ startsOn: "2027-03-01", endsOn: "2027-03-10", items: [{ serviceId, salePriceCents: 6900 }] })
+          .expect(201)
+      ).body,
+    ).sales;
+    const scheduled = adminSaleBatchResultSchema.parse(
+      (
+        await request(stack.app)
+          .post("/api/admin/service-sales")
+          .set(admin)
+          .set("Idempotency-Key", "contract-sale-0002")
+          .send({ startsOn: "2027-03-20", endsOn: "2027-03-22", items: [{ serviceId, salePriceCents: 7500 }] })
+          .expect(201)
+      ).body,
+    ).sales;
+    adminServiceListSchema.parse((await request(stack.app).get("/api/admin/services").set(admin).expect(200)).body);
+    const scheduledId = scheduled[0]?.id ?? "";
+    adminSaleUpdateResultSchema.parse((await request(stack.app).patch(`/api/admin/service-sales/${scheduledId}`).set(admin).send({ salePriceCents: 7400 }).expect(200)).body);
+    adminSaleDeletedSchema.parse((await request(stack.app).delete(`/api/admin/service-sales/${scheduledId}`).set(admin).expect(200)).body);
+    errorSchema.parse((await request(stack.app).post(`/api/admin/service-sales/${scheduledId}/end`).set(admin).expect(404)).body);
+    errorSchema.parse(
+      (
+        await request(stack.app)
+          .post("/api/admin/service-sales")
+          .set(admin)
+          .set("Idempotency-Key", "contract-sale-0003")
+          .send({ startsOn: "2027-03-05", endsOn: "2027-03-06", items: [{ serviceId, salePriceCents: 7000 }] })
+          .expect(409)
+      ).body,
+    );
 
     // Health and profile sync.
     liveSchema.parse((await request(stack.app).get("/health/live").expect(200)).body);
@@ -67,6 +105,9 @@ describe("documented responses (catalogue, availability, bookings, administratio
     z.strictObject({ services: z.array(publicServiceSchema) }).parse((await request(stack.app).get("/api/services").expect(200)).body);
     const service = serviceResponse.parse((await request(stack.app).get(`/api/services/${serviceId}`).expect(200)).body);
     expect(service.service).toMatchObject({ priceCents: 8500, effectivePriceCents: 6900, salePriceCents: 6900 });
+    expect(sales).toHaveLength(1);
+    // Ending it is the last sale call here; the bookings below are priced regularly.
+    adminSaleResultSchema.parse((await request(stack.app).post(`/api/admin/service-sales/${sales[0]?.id ?? ""}/end`).set(admin).expect(200)).body);
 
     // Admin schedule.
     scheduleViewSchema.parse(
@@ -111,7 +152,8 @@ describe("documented responses (catalogue, availability, bookings, administratio
           .expect(201)
       ).body,
     );
-    expect(created.booking.service.priceCents).toBe(6900);
+    // The running sale was ended above: the visit costs the regular price.
+    expect(created.booking.service).toMatchObject({ priceCents: 8500, regularPriceCents: 8500, salePriceCents: null });
     const bookingId = created.booking.id;
     bookingResponse.parse(
       (

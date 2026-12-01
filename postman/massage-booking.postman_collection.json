@@ -2803,6 +2803,251 @@
             },
             "description": "⚠️ PATCH /api/admin/gift-card-requests/{requestId}/status (setGiftCardRequestStatus). **Changes the request.** new → in_progress | completed | cancelled; in_progress → completed | cancelled; completed → in_progress and cancelled → in_progress (correcting a mistake); anything else `409`. Every change is a history entry; none creates a request or an email. The same status again → `changed: false`, no history entry. Sends no email."
           }
+        },
+        {
+          "name": "Services with sales (regular prices)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect([200]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/services",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "services"
+              ]
+            },
+            "description": "GET /api/admin/services (listAdminServices). Every bookable service variant with its regular price and all its sales (scheduled, active, finished)."
+          }
+        },
+        {
+          "name": "Sales: ⚠️ create for several services (Idempotency-Key)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// One key per batch: generated only while the variable is empty, never on a repeat.",
+                  "if (!pm.environment.get(\"saleIdempotencyKey\")) {",
+                  "  pm.environment.set(\"saleIdempotencyKey\", pm.variables.replaceIn(\"{{$guid}}\"));",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201 or 200\", () => pm.expect([201, 200]).to.include(pm.response.code));",
+                  "const sales = [200, 201].includes(pm.response.code) ? pm.response.json().sales : null;",
+                  "if (Array.isArray(sales) && sales.length > 0 && typeof sales[0].id === \"string\" && pm.environment.name) {",
+                  "  pm.environment.set(\"saleId\", sales[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{saleIdempotencyKey}}",
+                "description": "One key per batch. Same key + same body = safe repeat. Clear saleIdempotencyKey for a new batch."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"startsOn\": \"2027-03-01\",\n  \"endsOn\": \"2027-03-14\",\n  \"items\": [\n    {\n      \"serviceId\": \"{{serviceId}}\",\n      \"salePriceCents\": 6900\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/service-sales",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "service-sales"
+              ]
+            },
+            "description": "⚠️ POST /api/admin/service-sales (createServiceSales). **Changes the price of real visits** in the period (visits are priced by their date). Paris dates, inclusive; all items or none. `400 VALIDATION_FAILED` per item (`items[i]`), `409 SALE_OVERLAP` with `saleConflicts`. **Invented example dates and price: edit them before sending** (the price must be below the service's regular price).\n\n**Idempotency-Key** comes from `saleIdempotencyKey` (filled once with a UUID while empty): repeat without changes → `200` with `Idempotent-Replayed: true`; same key with another body → `422 IDEMPOTENCY_KEY_REUSED`. Clear the variable for a new batch. Saves the first sale's id as `saleId`."
+          }
+        },
+        {
+          "name": "Sales: ⚠️ change price or dates",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Skips the request while a required variable is empty (no values are printed).",
+                  "const missing = [\"saleId\"].filter((name) => !pm.environment.get(name));",
+                  "if (missing.length > 0) {",
+                  "  console.warn(\"Request skipped. Empty: \" + missing.join(\", \") + \". Set saleId (from Sales: create or Services with sales).\");",
+                  "  pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect([200]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"endsOn\": \"2027-03-21\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/service-sales/{{saleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "service-sales",
+                "{{saleId}}"
+              ]
+            },
+            "description": "⚠️ PATCH /api/admin/service-sales/{saleId} (updateServiceSale). Any of salePriceCents, startsOn, endsOn; same checks as creating. **Changes the price of real visits.** Invented example: edit before sending."
+          }
+        },
+        {
+          "name": "Sales: ⚠️ end now (running sale)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Skips the request while a required variable is empty (no values are printed).",
+                  "const missing = [\"saleId\"].filter((name) => !pm.environment.get(name));",
+                  "if (missing.length > 0) {",
+                  "  console.warn(\"Request skipped. Empty: \" + missing.join(\", \") + \". Set saleId (from Sales: create or Services with sales).\");",
+                  "  pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect([200]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/service-sales/{{saleId}}/end",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "service-sales",
+                "{{saleId}}",
+                "end"
+              ]
+            },
+            "description": "⚠️ POST /api/admin/service-sales/{saleId}/end (endServiceSale). Only an active sale; visits from now on get the regular price. Otherwise `409 SALE_NOT_ACTIVE`."
+          }
+        },
+        {
+          "name": "Sales: ⚠️ delete (not started)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Skips the request while a required variable is empty (no values are printed).",
+                  "const missing = [\"saleId\"].filter((name) => !pm.environment.get(name));",
+                  "if (missing.length > 0) {",
+                  "  console.warn(\"Request skipped. Empty: \" + missing.join(\", \") + \". Set saleId (from Sales: create or Services with sales).\");",
+                  "  pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect([200]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/service-sales/{{saleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "service-sales",
+                "{{saleId}}"
+              ]
+            },
+            "description": "⚠️ DELETE /api/admin/service-sales/{saleId} (deleteServiceSale). Only a sale that has not started; otherwise `409 SALE_ALREADY_STARTED` (end it instead)."
+          }
         }
       ]
     },
