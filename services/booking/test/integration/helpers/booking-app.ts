@@ -1,7 +1,7 @@
 import type { Express } from "express";
 import request from "supertest";
 import { z } from "zod";
-import { createApplication, type NotificationsRuntime } from "../../../src/bootstrap.js";
+import { createApplication, type ApplicationOverrides, type NotificationsRuntime } from "../../../src/bootstrap.js";
 import { loadConfig } from "../../../src/config/config.js";
 import { createDatabase, type Database } from "../../../src/shared/database/database.js";
 import { createFakeIdentityProvider, identity } from "../../helpers/fake-identity.js";
@@ -28,7 +28,12 @@ export type BookingStack = {
 
 export const startBookingStack = async (
   instances = 2,
-  options: { notifications?: NotificationsRuntime } = {},
+  options: {
+    notifications?: NotificationsRuntime;
+    /** Extra environment (e.g. marketing settings). */
+    env?: Record<string, string>;
+    overrides?: Omit<ApplicationOverrides, "identityProvider" | "now">;
+  } = {},
 ): Promise<BookingStack> => {
   assertDockerAvailable();
   const db = await startPostgres(CURRENT_INIT_DIR);
@@ -41,6 +46,7 @@ export const startBookingStack = async (
     FIREBASE_PROJECT_ID: "demo-booking-it",
     FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:9",
     REQUIRE_FIREBASE_AUTH: "true",
+    ...options.env,
   });
   if (!config.ok) {
     throw new Error(config.errors.join("; "));
@@ -63,7 +69,7 @@ export const startBookingStack = async (
         database,
         isShuttingDown: () => false,
         notifications: options.notifications,
-        overrides: { identityProvider: identities.provider, now: () => new Date(clock) },
+        overrides: { ...options.overrides, identityProvider: identities.provider, now: () => new Date(clock) },
       }),
     );
   }
@@ -130,7 +136,7 @@ export const createUsers = async (stack: BookingStack) => {
 export const resetCalendar = async (db: PostgresContainer): Promise<void> => {
   await db.query(
     "admin",
-    `TRUNCATE "NotificationDelivery", "NotificationEvent", "OutboxEvent", "GiftCardRequestStatusChange", "GiftCardRequest", "BookingTimeChange", "Booking", "ServiceSaleRequest", "ServiceSale", "Service", "ScheduleBlockRequest", "ScheduleBlock", "ScheduleExceptionInterval", "ScheduleException", "ScheduleClosure", "WeeklyScheduleInterval"`,
+    `TRUNCATE "NotificationDelivery", "NotificationEvent", "OutboxEvent", "GiftCardRequestStatusChange", "GiftCardRequest", "BookingTimeChange", "Booking", "MarketingCampaignDelivery", "MarketingCampaignSale", "MarketingCampaign", "ServiceSaleRequest", "ServiceSale", "Service", "ScheduleBlockRequest", "ScheduleBlock", "ScheduleExceptionInterval", "ScheduleException", "ScheduleClosure", "WeeklyScheduleInterval"`,
   );
 };
 

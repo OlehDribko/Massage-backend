@@ -16,6 +16,8 @@ export type OutgoingEmail = {
   idempotencyKey: string;
   /** Non-personal tags for the provider's dashboard, e.g. "booking.created". */
   tags: string[];
+  /** Extra message headers, e.g. List-Unsubscribe of campaign emails. */
+  headers?: Record<string, string>;
 };
 
 /**

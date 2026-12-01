@@ -16,6 +16,8 @@ import {
 } from "../modules/schedule/schedule.schema.js";
 import { DEFAULT_BOOKING_RULES } from "../modules/schedule/booking-rules.js";
 import { createSalesSchema, MAX_SALE_ITEMS, updateSaleSchema } from "../modules/catalog/service-sale.schema.js";
+import { createCampaignSchema, updateCampaignSchema } from "../modules/marketing/campaigns/campaign.schema.js";
+import { DEFAULT_CAMPAIGN_DAILY_LIMIT } from "../config/config.js";
 import { BLOCK_NOTE_MAX_LENGTH, BLOCK_TITLE_MAX_LENGTH, createBlockSchema, updateBlockSchema } from "../modules/schedule/schedule-block.schema.js";
 import { BLOCK_HORIZON_DAYS } from "../modules/schedule/schedule-block.service.js";
 import {
@@ -31,6 +33,11 @@ import {
   adminServiceListSchema,
   adminServiceSchema,
   availabilitySchema,
+  campaignListSchema,
+  campaignOfferSchema,
+  campaignPreviewSchema,
+  campaignResultSchema,
+  campaignSchema,
   clientBookingSchema,
   clientGiftCardRequestSchema,
   clientNotificationSchema,
@@ -153,6 +160,11 @@ const COMPONENT_SCHEMAS = {
   AdminSaleResult: adminSaleResultSchema,
   AdminSaleUpdateResult: adminSaleUpdateResultSchema,
   AdminSaleDeleted: adminSaleDeletedSchema,
+  CampaignOffer: campaignOfferSchema,
+  Campaign: campaignSchema,
+  CampaignList: campaignListSchema,
+  CampaignResult: campaignResultSchema,
+  CampaignPreview: campaignPreviewSchema,
   Schedule: scheduleViewSchema,
   ScheduleException: scheduleExceptionViewSchema,
   ScheduleDay: scheduleDayViewSchema,
@@ -316,6 +328,46 @@ const SALE_EXAMPLE = {
   createdAt: "2027-02-20T09:00:00.000Z",
   updatedAt: "2027-02-20T09:00:00.000Z",
 };
+const CAMPAIGN_ID = "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d";
+const campaignIdParam = pathParam("campaignId", "Campaign id", { type: "string", format: "uuid" }, CAMPAIGN_ID);
+const OFFER_EXAMPLE = {
+  saleId: SALE_ID,
+  serviceId: SERVICE_ID,
+  serviceName: "Massage example",
+  durationMinutes: 60,
+  regularPriceCents: 8500,
+  salePriceCents: 6900,
+  startsOn: "2027-03-01",
+  endsOn: "2027-03-14",
+  startsAt: "2027-02-28T23:00:00.000Z",
+  endsAt: "2027-03-14T23:00:00.000Z",
+};
+const CAMPAIGN_EXAMPLE = {
+  id: CAMPAIGN_ID,
+  subject: "Les offres de mars",
+  intro: "Profitez de nos offres de saison.",
+  status: "draft",
+  saleIds: [SALE_ID],
+  offers: [OFFER_EXAMPLE],
+  recipientsTotal: 0,
+  stats: { queued: 0, sent: 0, failed: 0, skipped: 0 },
+  createdByProfileId: "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+  createdAt: "2027-02-25T09:00:00.000Z",
+  updatedAt: "2027-02-25T09:00:00.000Z",
+  launchedByProfileId: null,
+  launchedAt: null,
+  finishedAt: null,
+};
+const SENDING_CAMPAIGN_EXAMPLE = {
+  ...CAMPAIGN_EXAMPLE,
+  status: "sending",
+  recipientsTotal: 420,
+  stats: { queued: 270, sent: 148, failed: 0, skipped: 2 },
+  launchedByProfileId: "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+  launchedAt: "2027-03-01T08:00:00.000Z",
+};
+const campaignNotFoundError = { message: "Campaign not found", code: "CAMPAIGN_NOT_FOUND" };
+const notDraftError = { message: "Only a draft campaign can be changed or launched", code: "CAMPAIGN_NOT_DRAFT", campaignStatus: "sending" };
 const BOOKING_EXAMPLE = {
   id: BOOKING_ID,
   status: "confirmed",
@@ -519,7 +571,7 @@ Booking emails are separate from the booking status. \`accepted\` means **accept
 - In \`POST /api/me/marketing/subscription\` with \`outcome: "no_action"\`: seconds until "send again" may send a new confirmation email (10-minute interval after a sent email; after a provider rate limit, until the provider's Retry-After).
 
 ## Errors
-\`{ "message": "…", "code": "…" }\` plus fields of some codes (\`errors\`, \`blockers\`, \`reason\`, \`retryAfterSeconds\`, \`currentConsentTextVersion\`, \`conflicts\`, \`activeBookings\`, \`openGiftCardRequests\`). Unknown fields in request bodies are rejected (\`400 VALIDATION_FAILED\`). Malformed JSON: \`400 INVALID_JSON\`; body over 16 kB: \`413 PAYLOAD_TOO_LARGE\`; unknown route: \`404 NOT_FOUND\`.
+\`{ "message": "…", "code": "…" }\` plus fields of some codes (\`errors\`, \`blockers\`, \`reason\`, \`retryAfterSeconds\`, \`currentConsentTextVersion\`, \`conflicts\`, \`activeBookings\`, \`openGiftCardRequests\`, \`saleConflicts\`, \`saleStatus\`, \`campaignStatus\`, \`missingSettings\`, \`providerCode\`). Unknown fields in request bodies are rejected (\`400 VALIDATION_FAILED\`). Malformed JSON: \`400 INVALID_JSON\`; body over 16 kB: \`413 PAYLOAD_TOO_LARGE\`; unknown route: \`404 NOT_FOUND\`.
 `.trim();
 
 const op = (operation: Operation): Operation => operation;
@@ -827,6 +879,23 @@ const paths = (): OpenApiDocument["paths"] => ({
           message: "You will no longer receive marketing emails. Emails about your account and bookings are not affected.",
         }),
         "400": errors("Invalid link", [{ message: "Invalid or expired link", code: "INVALID_ACTION_TOKEN" }, validation("token")]),
+      },
+    }),
+  },
+  "/api/marketing/subscriptions/unsubscribe/one-click": {
+    post: op({
+      operationId: "unsubscribeOneClick",
+      tags: ["Marketing"],
+      summary: "One-click unsubscribe (List-Unsubscribe-Post, RFC 8058)",
+      description: "The URL of the `List-Unsubscribe` header of offers emails; mail clients POST to it directly (body `List-Unsubscribe=One-Click`, form-encoded, not required). The token in the query is the subscriber's unsubscribe token. Same answer whether or not the subscription exists. Not for the frontend: its page uses `POST /api/marketing/subscriptions/unsubscribe`. Public; only when marketing is enabled.",
+      security: PUBLIC,
+      parameters: [queryParam("token", "Unsubscribe token from the email's header", true, "<token>")],
+      responses: {
+        "200": ok("Unsubscribed", object({ code: { const: "UNSUBSCRIBED" }, message: { type: "string" } }), {
+          code: "UNSUBSCRIBED",
+          message: "You will no longer receive marketing emails.",
+        }),
+        "400": errors("Invalid link", [{ message: "Invalid or expired link", code: "INVALID_ACTION_TOKEN" }]),
       },
     }),
   },
@@ -1230,6 +1299,144 @@ const paths = (): OpenApiDocument["paths"] => ({
       ),
     }),
   },
+  "/api/admin/marketing-campaigns": {
+    get: op({
+      operationId: "listCampaigns",
+      tags: ["Admin: offers emails"],
+      summary: "Offers emails with their statistics",
+      description: `Newest first, with deliveries by status and today's use of the daily limit (\`dailyLimit\`, default ${String(DEFAULT_CAMPAIGN_DAILY_LIMIT)} campaign emails per Paris day for all campaigns together). Verified administrator only; only when marketing is enabled.`,
+      security: PROTECTED,
+      responses: withAuth({ "200": ok("Campaigns", ref("CampaignList"), { dailyLimit: DEFAULT_CAMPAIGN_DAILY_LIMIT, usedToday: 148, campaigns: [SENDING_CAMPAIGN_EXAMPLE] }) }, adminOnly()),
+    }),
+    post: op({
+      operationId: "createCampaign",
+      tags: ["Admin: offers emails"],
+      summary: "Create a draft offers email",
+      description: "`subject` (one line, 1–150 characters) and `intro` (1–2000 characters; blank lines separate paragraphs) are the admin's text, in French; the email's title is always \"Offre de saison\". `saleIds`: 1–30 seasonal sales in the email's order; each must exist and not have ended (`400`, `errors[].field = [\"saleIds\", index]`). Nothing is sent. Verified administrator only.",
+      security: PROTECTED,
+      requestBody: { required: true, content: json(input(createCampaignSchema), { subject: "Les offres de mars", intro: "Profitez de nos offres de saison.", saleIds: [SALE_ID] }) },
+      responses: withAuth(
+        {
+          "201": ok("Draft created", ref("CampaignResult"), { campaign: CAMPAIGN_EXAMPLE }),
+          "400": errors("Invalid body or sales", [{ message: "Validation failed", code: "VALIDATION_FAILED", errors: [{ field: ["saleIds", 0], message: "this sale has ended" }] }, INVALID_JSON]),
+        },
+        adminOnly(),
+      ),
+    }),
+  },
+  "/api/admin/marketing-campaigns/{campaignId}": {
+    get: op({
+      operationId: "getCampaign",
+      tags: ["Admin: offers emails"],
+      summary: "One offers email",
+      description: "Verified administrator only.",
+      security: PROTECTED,
+      parameters: [campaignIdParam],
+      responses: withAuth({ "200": ok("The campaign", ref("CampaignResult"), { campaign: SENDING_CAMPAIGN_EXAMPLE }), "404": errors("No such campaign", [campaignNotFoundError]) }, adminOnly()),
+    }),
+    patch: op({
+      operationId: "updateCampaign",
+      tags: ["Admin: offers emails"],
+      summary: "Change a draft",
+      description: "Any of `subject`, `intro`, `saleIds` (replaces the list), with the checks of creating. Only a draft (`409 CAMPAIGN_NOT_DRAFT` otherwise). Verified administrator only.",
+      security: PROTECTED,
+      parameters: [campaignIdParam],
+      requestBody: { required: true, content: json(input(updateCampaignSchema), { subject: "Nos offres de mars" }) },
+      responses: withAuth(
+        {
+          "200": ok("The draft now", ref("CampaignResult"), { campaign: { ...CAMPAIGN_EXAMPLE, subject: "Nos offres de mars" } }),
+          "400": errors("Invalid body or sales", [validation("subject"), INVALID_JSON]),
+          "404": errors("No such campaign", [campaignNotFoundError]),
+          "409": errors("Not a draft", [notDraftError]),
+        },
+        adminOnly(),
+      ),
+    }),
+  },
+  "/api/admin/marketing-campaigns/{campaignId}/preview": {
+    get: op({
+      operationId: "previewCampaign",
+      tags: ["Admin: offers emails"],
+      summary: "The email as subscribers would get it now",
+      description: "Rendered HTML and text, the List-Unsubscribe headers and the offers shown (the linked sales that have not ended). The unsubscribe link is a placeholder that changes nothing; missing sender settings show as `[MARKETING_SENDER_ADDRESS]` etc. Verified administrator only.",
+      security: PROTECTED,
+      parameters: [campaignIdParam],
+      responses: withAuth(
+        {
+          "200": ok("Preview", ref("CampaignPreview"), {
+            subject: "Les offres de mars",
+            html: "<!doctype html>…",
+            text: "Offre de saison\n\nBonjour,\n…",
+            headers: { "List-Unsubscribe": "<https://api.example.invalid/api/marketing/subscriptions/unsubscribe/one-click?token=…>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+            offers: [OFFER_EXAMPLE],
+          }),
+          "404": errors("No such campaign", [campaignNotFoundError]),
+        },
+        adminOnly(),
+      ),
+    }),
+  },
+  "/api/admin/marketing-campaigns/{campaignId}/test": {
+    post: op({
+      operationId: "sendCampaignTest",
+      tags: ["Admin: offers emails"],
+      summary: "Send a test email to the admin's own address",
+      description: "The email as it is now, subject prefixed `[Test]`, to the calling admin's email only, right away (outside the queue and the daily limit); its unsubscribe link changes nothing. Any status. In a test environment only to approved test addresses (`403 TEST_RECIPIENT_NOT_ALLOWED`). Needs the sender settings (`409 CAMPAIGN_SENDER_DETAILS_MISSING` with `missingSettings`). `502 CAMPAIGN_TEST_NOT_SENT` when the provider did not accept it. Verified administrator only.",
+      security: PROTECTED,
+      parameters: [campaignIdParam],
+      responses: withAuth(
+        {
+          "200": ok("Accepted by the provider for sending", object({ sentTo: { type: "string", format: "email" } }), { sentTo: "admin@example.invalid" }),
+          "403": errors("Not an approved test address (test environment)", [{ message: "This test environment sends marketing emails to approved test addresses only", code: "TEST_RECIPIENT_NOT_ALLOWED" }]),
+          "404": errors("No such campaign", [campaignNotFoundError]),
+          "409": errors("Sender settings missing", [{ message: "Campaign emails are not configured on this server", code: "CAMPAIGN_SENDER_DETAILS_MISSING", missingSettings: ["PUBLIC_API_URL"] }]),
+          "502": errors("Not accepted by the provider", [{ message: "The test email could not be sent; retry", code: "CAMPAIGN_TEST_NOT_SENT", providerCode: "provider_unavailable" }]),
+        },
+        adminOnly(),
+      ),
+    }),
+  },
+  "/api/admin/marketing-campaigns/{campaignId}/launch": {
+    post: op({
+      operationId: "launchCampaign",
+      tags: ["Admin: offers emails"],
+      summary: "Launch a draft (once)",
+      description: `Queues one email per confirmed subscriber (\`subscribed = true\`; at most one per address and campaign) and starts sending. Only a draft: a second launch (double click, another tab) is \`409 CAMPAIGN_NOT_DRAFT\` and queues nothing more. Needs at least one offer that has not ended (\`409 CAMPAIGN_NO_OFFERS\`), the sender settings (\`409 CAMPAIGN_SENDER_DETAILS_MISSING\`) and the notifications worker on this server (\`409 CAMPAIGN_SENDING_UNAVAILABLE\`). Sending: at most the daily limit (default ${String(DEFAULT_CAMPAIGN_DAILY_LIMIT)}) per Paris day, the rest the next day automatically; who unsubscribed meanwhile is skipped; before each batch the offers are re-read and ended sales leave the email; with none left the campaign stops (\`stopped_no_offers\`). With no subscriber the campaign is \`sent\` at once. Verified administrator only.`,
+      security: PROTECTED,
+      parameters: [campaignIdParam],
+      responses: withAuth(
+        {
+          "200": ok("Launched", ref("CampaignResult"), { campaign: { ...SENDING_CAMPAIGN_EXAMPLE, stats: { queued: 420, sent: 0, failed: 0, skipped: 0 } } }),
+          "404": errors("No such campaign", [campaignNotFoundError]),
+          "409": errors("Not launchable", [
+            notDraftError,
+            { message: "The campaign has no running or upcoming offer", code: "CAMPAIGN_NO_OFFERS" },
+            { message: "Campaign emails are not configured on this server", code: "CAMPAIGN_SENDER_DETAILS_MISSING", missingSettings: ["MARKETING_SENDER_ADDRESS"] },
+            { message: "Campaign emails cannot be sent from this server (booking notifications are off)", code: "CAMPAIGN_SENDING_UNAVAILABLE" },
+          ]),
+        },
+        adminOnly(),
+      ),
+    }),
+  },
+  "/api/admin/marketing-campaigns/{campaignId}/cancel": {
+    post: op({
+      operationId: "cancelCampaign",
+      tags: ["Admin: offers emails"],
+      summary: "Cancel a draft or the rest of the queue",
+      description: "A draft or a campaign being sent becomes `cancelled`; queued emails not being sent at this moment are skipped (an email already handed to the provider stays sent). A finished campaign: `409 CAMPAIGN_ALREADY_FINISHED`. Verified administrator only.",
+      security: PROTECTED,
+      parameters: [campaignIdParam],
+      responses: withAuth(
+        {
+          "200": ok("Cancelled", ref("CampaignResult"), { campaign: { ...SENDING_CAMPAIGN_EXAMPLE, status: "cancelled", stats: { queued: 0, sent: 148, failed: 0, skipped: 272 }, finishedAt: "2027-03-02T09:00:00.000Z" } }),
+          "404": errors("No such campaign", [campaignNotFoundError]),
+          "409": errors("Already finished", [{ message: "This campaign is already finished", code: "CAMPAIGN_ALREADY_FINISHED", campaignStatus: "sent" }]),
+        },
+        adminOnly(),
+      ),
+    }),
+  },
   "/api/admin/service-sales/{saleId}/end": {
     post: op({
       operationId: "endServiceSale",
@@ -1611,6 +1818,7 @@ export const buildOpenApiDocument = (): OpenApiDocument => ({
     { name: "Gift card requests", description: "A client asks the studio for a gift card, handled by hand (Firebase ID token)" },
     { name: "Admin: gift card requests", description: "Gift card requests and their status (verified administrator)" },
     { name: "Admin: seasonal sales", description: "Services with their regular prices and seasonal sales (verified administrator)" },
+    { name: "Admin: offers emails", description: "Seasonal offers emails to confirmed subscribers (verified administrator; marketing enabled)" },
   ],
   paths: paths(),
   components: {

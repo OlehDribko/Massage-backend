@@ -71,6 +71,8 @@ model UserProfile {
   serviceSalesCreated          ServiceSale[]                 @relation("ServiceSaleCreatedBy")
   serviceSalesUpdated          ServiceSale[]                 @relation("ServiceSaleUpdatedBy")
   serviceSaleRequests          ServiceSaleRequest[]
+  campaignsCreated             MarketingCampaign[]           @relation("CampaignCreatedBy")
+  campaignsLaunched            MarketingCampaign[]           @relation("CampaignLaunchedBy")
 }
 
 enum MarketingConsentSource {
@@ -111,6 +113,93 @@ model MarketingSubscription {
   confirmationTextVersion String?
   createdAt               DateTime                @default(now())
   updatedAt               DateTime                @updatedAt
+
+  campaignDeliveries MarketingCampaignDelivery[]
+}
+
+enum MarketingCampaignStatus {
+  draft
+  sending
+  sent
+  cancelled
+  // Every sale of the campaign was ended or deleted: the rest of the queue is not sent.
+  stopped_no_offers
+}
+
+enum MarketingCampaignDeliveryStatus {
+  // Waiting (also while a process holds its lease: leaseToken set).
+  queued
+  // Accepted by the provider (not "delivered to the mailbox").
+  sent
+  // Will not be sent: see resultCode (rejected, attempts exhausted).
+  failed
+  // Deliberately not sent: see resultCode (unsubscribed, campaign cancelled or stopped, not allowed on staging).
+  skipped
+}
+
+// A seasonal offers email ("Offre de saison") to confirmed subscribers
+// (docs/marketing-campaigns.md). Subject and intro are the admin's text; the
+// offers are the linked seasonal sales, re-read before every batch.
+model MarketingCampaign {
+  id                  String                  @id @default(uuid()) @db.Uuid
+  subject             String
+  intro               String
+  status              MarketingCampaignStatus @default(draft)
+  createdByProfileId  String                  @db.Uuid
+  createdBy           UserProfile             @relation("CampaignCreatedBy", fields: [createdByProfileId], references: [id], onDelete: Restrict)
+  launchedByProfileId String?                 @db.Uuid
+  launchedBy          UserProfile?            @relation("CampaignLaunchedBy", fields: [launchedByProfileId], references: [id], onDelete: Restrict)
+  launchedAt          DateTime?               @db.Timestamptz(3)
+  // Queued recipients at launch (confirmed subscribers then).
+  recipientsTotal     Int                     @default(0)
+  // When it became sent, cancelled or stopped_no_offers.
+  finishedAt          DateTime?               @db.Timestamptz(3)
+  createdAt           DateTime                @db.Timestamptz(3)
+  updatedAt           DateTime                @db.Timestamptz(3)
+
+  sales      MarketingCampaignSale[]
+  deliveries MarketingCampaignDelivery[]
+
+  @@index([status])
+}
+
+// The seasonal sales shown by a campaign. Deleting a sale removes it here.
+model MarketingCampaignSale {
+  campaignId String            @db.Uuid
+  campaign   MarketingCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  saleId     String            @db.Uuid
+  sale       ServiceSale       @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  position   Int
+
+  @@id([campaignId, saleId])
+  @@index([saleId])
+}
+
+// One email of a campaign to one subscription: at most one per address and
+// campaign. The address is read from the subscription when sending (never
+// stored here); `id` is also the provider idempotency key.
+model MarketingCampaignDelivery {
+  id                String                          @id @default(uuid()) @db.Uuid
+  campaignId        String                          @db.Uuid
+  campaign          MarketingCampaign               @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  subscriptionId    String                          @db.Uuid
+  subscription      MarketingSubscription           @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  status            MarketingCampaignDeliveryStatus @default(queued)
+  attempts          Int                             @default(0)
+  nextAttemptAt     DateTime                        @db.Timestamptz(3)
+  leaseOwner        String?
+  leaseToken        String?                         @db.Uuid
+  leaseExpiresAt    DateTime?                       @db.Timestamptz(3)
+  lastErrorCode     String?
+  resultCode        String?
+  providerMessageId String?
+  sentAt            DateTime?                       @db.Timestamptz(3)
+  createdAt         DateTime                        @db.Timestamptz(3)
+  updatedAt         DateTime                        @db.Timestamptz(3)
+
+  @@unique([campaignId, subscriptionId])
+  @@index([status, nextAttemptAt])
+  @@index([sentAt])
 }
 
 // ---------------------------------------------------------------------------
@@ -179,6 +268,8 @@ model ServiceSale {
   updatedBy          UserProfile? @relation("ServiceSaleUpdatedBy", fields: [updatedByProfileId], references: [id], onDelete: Restrict)
   createdAt          DateTime     @db.Timestamptz(3)
   updatedAt          DateTime     @db.Timestamptz(3)
+
+  campaigns MarketingCampaignSale[]
 
   @@index([serviceId, startsAt])
   @@index([endsAt])

@@ -230,6 +230,25 @@ cancelled = закрита (помилкова / дубль / відкликан
    «Перенести до …» — включно; «Скасувати до …» (cancelUntil = startsAt) — виключно. Доступність кнопок і далі лише з allowedActions.
 ```
 
+## Розсилка сезонних пропозицій (гілка `feature/seasonal-campaigns`)
+
+```
+Адмінка, лише admin; маршрути існують лише з маркетингом (інакше 404). Повний опис — docs/marketing-campaigns.md.
+GET  /api/admin/marketing-campaigns → { dailyLimit, usedToday, campaigns: [Campaign] }
+Campaign = { id, subject, intro, status: "draft"|"sending"|"sent"|"cancelled"|"stopped_no_offers", saleIds, offers: [CampaignOffer],
+             recipientsTotal, stats: { queued, sent, failed, skipped }, createdAt, launchedAt, finishedAt, … }
+CampaignOffer = { saleId, serviceName, durationMinutes, regularPriceCents, salePriceCents, startsOn, endsOn, … } — лише акції, що не завершились.
+POST /api/admin/marketing-campaigns { subject (1 рядок, ≤150), intro (≤2000, порожній рядок = новий абзац), saleIds (1–30) } → 201 { campaign } (чернетка)
+PATCH /api/admin/marketing-campaigns/{id} — лише чернетка (інакше 409 CAMPAIGN_NOT_DRAFT)
+GET  /api/admin/marketing-campaigns/{id}/preview → { subject, html, text, headers, offers } — показуй html у <iframe sandbox>
+POST /api/admin/marketing-campaigns/{id}/test → { sentTo } — лист на e-mail адміна; 409 CAMPAIGN_SENDER_DETAILS_MISSING { missingSettings }
+POST /api/admin/marketing-campaigns/{id}/launch → { campaign } — ОДИН раз (підтвердження на frontend; повтор → 409 CAMPAIGN_NOT_DRAFT,
+     дублікатів не буде); 409 CAMPAIGN_NO_OFFERS / CAMPAIGN_SENDER_DETAILS_MISSING / CAMPAIGN_SENDING_UNAVAILABLE
+POST /api/admin/marketing-campaigns/{id}/cancel → { campaign } — решта черги не надсилається; 409 CAMPAIGN_ALREADY_FINISHED
+Ліміт: dailyLimit листів на добу (Париж) для всіх кампаній разом; решта — наступного дня автоматично. Показуй прогрес зі stats.
+Лист французькою, заголовок «Offre de saison», кнопка «Réserver», посилання відписки на наявну сторінку /unsubscribe?token=.
+```
+
 ## Сезонні акції («Offre de saison»; гілка `feature/seasonal-sales`)
 
 ```

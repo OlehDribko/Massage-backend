@@ -47,7 +47,9 @@ export const createBrevoProvider = ({
           subject: email.subject,
           htmlContent: email.html,
           textContent: email.text,
-          headers: { idempotencyKey: email.idempotencyKey },
+          // Custom headers (List-Unsubscribe…) are passed as they are; the
+          // idempotency key is Brevo's own field of the same object.
+          headers: { ...email.headers, idempotencyKey: email.idempotencyKey },
           tags: email.tags,
         });
         return { kind: "accepted", providerMessageId: response.messageId ?? null };

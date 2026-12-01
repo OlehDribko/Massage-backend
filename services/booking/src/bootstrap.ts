@@ -1,7 +1,7 @@
 import { Router, type Express } from "express";
 import type { Database } from "./shared/database/database.js";
 import { createApp } from "./app.js";
-import type { AppConfig } from "./config/config.js";
+import type { AppConfig, MarketingConfig } from "./config/config.js";
 import { createReadinessProbe } from "./http/health.js";
 import { createAuthenticate } from "./http/auth/authenticate.js";
 import { createFirebaseIdentityProvider } from "./integrations/firebase/firebase-identity-provider.js";
@@ -16,7 +16,11 @@ import { createPublicCatalogRouter } from "./modules/catalog/catalog.routes.js";
 import { createCatalogService } from "./modules/catalog/catalog.service.js";
 import { createAdminServiceSalesRouter, createAdminServicesRouter } from "./modules/catalog/service-sale.routes.js";
 import { createServiceSaleService } from "./modules/catalog/service-sale.service.js";
-import { createBrevoMarketingMailer, type MarketingMailer } from "./modules/email/service/email.service.js";
+import { createAdminCampaignRouter } from "./modules/marketing/campaigns/campaign.routes.js";
+import { createCampaignService, type CampaignSendingSettings } from "./modules/marketing/campaigns/campaign.service.js";
+import { createBrevoProvider } from "./notifications/brevo-provider.js";
+import type { EmailProvider } from "./notifications/provider.js";
+import { createBrevoMarketingMailer, type MarketingMailer, MARKETING_BREVO_TIMEOUT_MS } from "./modules/email/service/email.service.js";
 import { createActionTokenService } from "./modules/email/tokens/action-token.service.js";
 import { createMarketingRepository } from "./modules/marketing/marketing.repository.js";
 import { createMarketingRouter } from "./modules/marketing/marketing.routes.js";
@@ -43,6 +47,19 @@ export type NotificationsRuntime = {
   wake: () => void;
 };
 
+/** Campaign settings from the marketing configuration (shared with server.ts). */
+export const campaignSettings = (marketing: MarketingConfig, timeZone: string): CampaignSendingSettings => ({
+  dailyLimit: marketing.campaigns.dailyLimit,
+  frontendUrl: marketing.frontendUrl,
+  bookingUrl: marketing.campaigns.bookingUrl,
+  senderName: marketing.emailFromName,
+  postalAddress: marketing.campaigns.postalAddress,
+  contact: marketing.campaigns.contact,
+  publicApiUrl: marketing.campaigns.publicApiUrl,
+  recipientAllowlist: marketing.recipientAllowlist,
+  timeZone,
+});
+
 /**
  * Wraps the calendar transaction: `after` runs once the transaction has
  * finished, successfully or not. After a failure it still runs, because the
@@ -61,6 +78,8 @@ const afterEachWrite = (calendar: CalendarTransaction, after: () => void): Calen
 export type ApplicationOverrides = {
   identityProvider?: IdentityProvider;
   marketingMailer?: MarketingMailer;
+  /** Provider of the campaign test email. */
+  campaignProvider?: EmailProvider;
   /** Server clock for the booking calendar. */
   now?: () => Date;
   bookingRules?: BookingRules;
@@ -197,6 +216,28 @@ export const createApplication = ({
     const sales = createServiceSaleService({ prisma: database.prisma, timeZone: rules.timeZone, now });
     admin.use("/services", createAdminServicesRouter({ sales, timeZone: rules.timeZone, now }));
     admin.use("/service-sales", createAdminServiceSalesRouter({ sales, timeZone: rules.timeZone, now }));
+    // Seasonal offers emails (with marketing only). The queue is sent by the
+    // notifications worker of this process; launching wakes it.
+    if (config.marketing !== undefined) {
+      const marketing = config.marketing;
+      const campaigns = createCampaignService({
+        prisma: database.prisma,
+        provider:
+          overrides.campaignProvider ??
+          createBrevoProvider({
+            apiKey: marketing.brevoApiKey,
+            senderName: marketing.emailFromName,
+            senderEmail: marketing.emailFromEmail,
+            requestTimeoutMs: MARKETING_BREVO_TIMEOUT_MS,
+          }),
+        tokens: createActionTokenService(marketing.actionTokenSecret),
+        settings: campaignSettings(marketing, rules.timeZone),
+        sendingAvailable: notifications !== undefined,
+        wake: notifications?.wake ?? (() => undefined),
+        now,
+      });
+      admin.use("/marketing-campaigns", createAdminCampaignRouter(campaigns));
+    }
     api.use("/admin", authenticate, guards.requireAdmin, admin);
   }
 

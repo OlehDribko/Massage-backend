@@ -9,6 +9,7 @@ import { subscribeSchema } from "../src/modules/marketing/marketing.routes.js";
 import { ownSubscriptionSchema, syncSchema } from "../src/modules/profiles/profile.routes.js";
 import { updateOwnProfileSchema } from "../src/modules/profiles/profile.schema.js";
 import { createSalesSchema, updateSaleSchema } from "../src/modules/catalog/service-sale.schema.js";
+import { createCampaignSchema, updateCampaignSchema } from "../src/modules/marketing/campaigns/campaign.schema.js";
 import { createBlockSchema, updateBlockSchema } from "../src/modules/schedule/schedule-block.schema.js";
 import { scheduleClosuresSchema, scheduleDaysSchema, scheduleExceptionSchema, weeklyScheduleSchema } from "../src/modules/schedule/schedule.schema.js";
 import { buildOpenApiDocument } from "../src/openapi/document.js";
@@ -144,6 +145,7 @@ const SAMPLES: Record<string, string> = {
   marketingFormEmail: "anna@example.invalid",
   marketingActionToken: "token-from-the-emailed-link",
   giftCardStatus: "in_progress",
+  saleId: "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
 };
 const substitute = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_, name: string) => SAMPLES[name] ?? `missing sample ${name}`);
 
@@ -169,6 +171,8 @@ const BODY_SCHEMAS: Record<string, z.ZodType> = {
   setGiftCardRequestStatus: updateGiftCardStatusSchema,
   createServiceSales: createSalesSchema,
   updateServiceSale: updateSaleSchema,
+  createCampaign: createCampaignSchema,
+  updateCampaign: updateCampaignSchema,
 };
 
 describe("Postman collection", () => {
@@ -313,7 +317,7 @@ describe("Postman collection", () => {
 
   it("scripts keep tokens in the environment only and print no values", () => {
     const saved = new Set(allScripts.flatMap((s) => [...s.matchAll(/pm\.environment\.set\((\w+|"\w+")/g)].map((m) => m[1] ?? "")));
-    expect([...saved].sort()).toEqual(['"adminProfileId"', '"blockId"', '"blockIdempotencyKey"', '"bookingId"', '"bookingIdempotencyKey"', '"clientProfileId"', '"giftCardIdempotencyKey"', '"giftCardRequestId"', '"saleId"', '"saleIdempotencyKey"', "ID_VAR", "REFRESH_VAR"]);
+    expect([...saved].sort()).toEqual(['"adminProfileId"', '"blockId"', '"blockIdempotencyKey"', '"bookingId"', '"bookingIdempotencyKey"', '"campaignId"', '"clientProfileId"', '"giftCardIdempotencyKey"', '"giftCardRequestId"', '"saleId"', '"saleIdempotencyKey"', "ID_VAR", "REFRESH_VAR"]);
     for (const s of allScripts) {
       expect(s).not.toMatch(/pm\.(globals|collectionVariables)\.set|pm\.variables\.set|pm\.sendRequest|setNextRequest|postman\.set/);
       for (const call of s.match(/console\.\w+\([^\n]*/g) ?? []) {

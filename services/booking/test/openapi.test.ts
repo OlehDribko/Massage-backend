@@ -142,6 +142,7 @@ const MOUNTS: Record<string, { prefix: string; mountedIn: string; mount: string 
   createAdminGiftCardRouter: { prefix: "/api/admin/gift-card-requests", mountedIn: "bootstrap.ts", mount: `admin.use("/gift-card-requests", createAdminGiftCardRouter(` },
   createAdminServicesRouter: { prefix: "/api/admin/services", mountedIn: "bootstrap.ts", mount: `admin.use("/services", createAdminServicesRouter(` },
   createAdminServiceSalesRouter: { prefix: "/api/admin/service-sales", mountedIn: "bootstrap.ts", mount: `admin.use("/service-sales", createAdminServiceSalesRouter(` },
+  createAdminCampaignRouter: { prefix: "/api/admin/marketing-campaigns", mountedIn: "bootstrap.ts", mount: `admin.use("/marketing-campaigns", createAdminCampaignRouter(` },
   createDocsRouter: "not-business-api",
 };
 
@@ -220,7 +221,7 @@ describe("OpenAPI document", () => {
       .map((operation) => `${operation.method.toUpperCase()} ${operation.path}`)
       .sort();
     expect(documented).toEqual(routes);
-    expect(documented).toHaveLength(46);
+    expect(documented).toHaveLength(55);
     expect(Object.keys(buildOpenApiDocument().paths).some((path) => /login|signin|sign-in|signup|password|register/i.test(path))).toBe(false);
   });
 
@@ -251,6 +252,7 @@ describe("OpenAPI document", () => {
         "POST /api/marketing/subscriptions",
         "POST /api/marketing/subscriptions/confirm",
         "POST /api/marketing/subscriptions/unsubscribe",
+        "POST /api/marketing/subscriptions/unsubscribe/one-click",
       ].sort(),
     );
   });
