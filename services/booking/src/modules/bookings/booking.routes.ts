@@ -57,9 +57,8 @@ export const createClientBookingRouter = ({
     const statuses = await notificationStatus?.forClient(list.map((booking) => booking.id));
     // One read of the schedule for the whole list, after the write committed.
     const working = await bookings.workingTimeFor(list);
-    const sales = await bookings.salesFor(list);
     const current = now();
-    return list.map((booking) => toClientBookingView(booking, current, rules, working, sales, statuses?.get(booking.id) ?? null));
+    return list.map((booking) => toClientBookingView(booking, current, rules, working, statuses?.get(booking.id) ?? null));
   };
   const view = async (booking: BookingWithClient) => {
     const [result] = await views([booking]);
@@ -127,9 +126,8 @@ export const createAdminBookingRouter = ({
   const router = Router();
   const views = async (list: BookingWithClient[]) => {
     const statuses = await notificationStatus?.forAdmin(list.map((booking) => booking.id));
-    const sales = await bookings.salesFor(list);
     const current = now();
-    return list.map((booking) => toAdminBookingView(booking, current, rules, sales, statuses?.get(booking.id) ?? []));
+    return list.map((booking) => toAdminBookingView(booking, current, rules, statuses?.get(booking.id) ?? []));
   };
   const view = async (booking: BookingWithClient) => {
     const [result] = await views([booking]);

@@ -40,7 +40,6 @@ export type BookingEventPayloadV1 = {
 
 const payloadOf = (
   booking: Booking,
-  priceCents: number,
   client: UserProfile,
   actor: UserProfile,
   timeZone: string,
@@ -55,7 +54,7 @@ const payloadOf = (
     id: booking.serviceId,
     name: booking.serviceName,
     durationMinutes: booking.durationMinutes,
-    priceCents,
+    priceCents: booking.priceCents,
     currency: booking.currency,
   },
   client: { profileId: client.id, name: client.name, email: client.email, phone: client.phoneE164 },
@@ -74,12 +73,6 @@ export const recordBookingEvent = async (
     /** Business fact this event stands for; one event per key. */
     dedupeKey: string;
     booking: Booking;
-    /**
-     * Price of the visit at the moment of the event (catalog/pricing.ts
-     * visitPrice: the sale price when a sale covers the start). The email
-     * shows it; later changes of sales send no new email.
-     */
-    priceCents: number;
     client: UserProfile;
     actor: UserProfile;
     timeZone: string;
@@ -94,7 +87,7 @@ export const recordBookingEvent = async (
       aggregateType: "booking",
       aggregateId: event.booking.id,
       dedupeKey: event.dedupeKey,
-      payload: payloadOf(event.booking, event.priceCents, event.client, event.actor, event.timeZone, event.previous ?? null),
+      payload: payloadOf(event.booking, event.client, event.actor, event.timeZone, event.previous ?? null),
       occurredAt: event.occurredAt,
     },
   });

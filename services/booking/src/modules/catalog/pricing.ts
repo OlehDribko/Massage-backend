@@ -1,13 +1,12 @@
 /**
- * Prices of services and visits, in one place (docs/booking.md, "Ціни й
+ * Prices of services and bookings, in one place (docs/booking.md, "Ціни й
  * сезонні акції"). Pure: callers load the sales.
  *
  * A seasonal sale (ServiceSale) lowers the price of one service for a
- * period [startsAt, endsAt). The price of a VISIT is decided by its start:
- * a visit whose startsAt lies in a sale of its service costs the sale
- * price, otherwise the regular price. So rescheduling into or out of a sale,
- * or changing, ending or deleting a sale, changes the price of the visit
- * (payment is on site; there is no prepayment).
+ * period [startsAt, endsAt). A booking gets its price when it is CREATED:
+ * the sale that covers the visit's start at that moment, if any, otherwise
+ * the regular price. The price is stored in the booking; rescheduling and
+ * later changes of sales (created, changed, ended, deleted) never change it.
  */
 
 /** The part of a ServiceSale that decides prices. */
@@ -47,24 +46,46 @@ export const pricingAt = (
   return { priceCents: service.priceCents, effectivePriceCents: sale.salePriceCents, salePriceCents: sale.salePriceCents, saleEndsAt: sale.endsAt };
 };
 
-/** Price of a booking's visit. */
-export type VisitPrice = {
-  /** What the visit costs: the sale price when a sale of the service covers startsAt, otherwise regularPriceCents. */
+/** The price stored in a new booking. */
+export type BookingPrice = {
+  /** What the visit costs: the sale price when a sale covers the start, otherwise the regular price. */
   priceCents: number;
-  /** The regular price stored with the booking when it was created (Booking.priceCents). */
+  /** The regular price of the service now. */
   regularPriceCents: number;
   /** The sale price applied, or null. */
   salePriceCents: number | null;
 };
 
-export const visitPrice = (
-  booking: { serviceId: string; startsAt: Date; priceCents: number },
+/**
+ * Price of a booking created now for a visit starting at `startsAt` (sales:
+ * those existing now). A sale price that is no longer below the regular
+ * price (the catalogue lowered it after the sale was set) is not a sale:
+ * the regular price applies.
+ */
+export const bookingPriceAt = (
+  service: { id: string; priceCents: number },
   sales: readonly SalePeriod[],
-): VisitPrice => {
-  const sale = saleAt(sales, booking.serviceId, booking.startsAt);
+  startsAt: Date,
+): BookingPrice => {
+  const found = saleAt(sales, service.id, startsAt);
+  const sale = found !== null && found.salePriceCents < service.priceCents ? found : null;
   return {
-    priceCents: sale?.salePriceCents ?? booking.priceCents,
-    regularPriceCents: booking.priceCents,
+    priceCents: sale?.salePriceCents ?? service.priceCents,
+    regularPriceCents: service.priceCents,
     salePriceCents: sale?.salePriceCents ?? null,
   };
 };
+
+/**
+ * Price of a stored booking as shown. Bookings created before seasonal sales
+ * have no regular / sale price recorded: their price is shown as regular.
+ */
+export const storedBookingPrice = (booking: {
+  priceCents: number;
+  regularPriceCents: number | null;
+  salePriceCents: number | null;
+}): BookingPrice => ({
+  priceCents: booking.priceCents,
+  regularPriceCents: booking.regularPriceCents ?? booking.priceCents,
+  salePriceCents: booking.salePriceCents,
+});

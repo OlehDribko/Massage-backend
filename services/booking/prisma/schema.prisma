@@ -154,9 +154,10 @@ model Service {
 
 // Seasonal sale ("Offre de saison"): a lower price of one service for a
 // period [startsAt, endsAt), computed from local dates in the studio time
-// zone (00:00 of the first date to 24:00 of the last). The price of a visit
-// is decided by its start (bookings/pricing in src/modules/catalog/pricing.ts),
-// so changing, ending or deleting a sale changes the price of future visits.
+// zone (00:00 of the first date to 24:00 of the last). A booking created
+// while a sale covers its start gets the sale price, stored in the booking
+// (src/modules/catalog/pricing.ts); changing, ending or deleting a sale
+// later never changes existing bookings.
 // At most one sale per service at any moment: checked in the writing
 // transaction under a row lock of the service (FOR UPDATE), the only writer
 // being the admin API. Written only by /api/admin/service-sales.
@@ -296,7 +297,16 @@ model Booking {
   service              Service       @relation(fields: [serviceId], references: [id], onDelete: Restrict)
   serviceName          String
   durationMinutes      Int
+  // The price of the visit, fixed when the booking is created (snapshot):
+  // the seasonal sale covering startsAt at that moment, if any, otherwise the
+  // regular price. Rescheduling and later changes of sales or of the
+  // catalogue never change it.
   priceCents           Int
+  // Regular price when booked, and the sale price applied (= priceCents) or
+  // null. Both null for bookings created before seasonal sales (2026-12-01):
+  // their priceCents stays as it was.
+  regularPriceCents    Int?
+  salePriceCents       Int?
   currency             String
   startsAt             DateTime      @db.Timestamptz(3)
   endsAt               DateTime      @db.Timestamptz(3)

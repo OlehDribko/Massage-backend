@@ -2896,7 +2896,7 @@
                 "service-sales"
               ]
             },
-            "description": "⚠️ POST /api/admin/service-sales (createServiceSales). **Changes the price of real visits** in the period (visits are priced by their date). Paris dates, inclusive; all items or none. `400 VALIDATION_FAILED` per item (`items[i]`), `409 SALE_OVERLAP` with `saleConflicts`. **Invented example dates and price: edit them before sending** (the price must be below the service's regular price).\n\n**Idempotency-Key** comes from `saleIdempotencyKey` (filled once with a UUID while empty): repeat without changes → `200` with `Idempotent-Replayed: true`; same key with another body → `422 IDEMPOTENCY_KEY_REUSED`. Clear the variable for a new batch. Saves the first sale's id as `saleId`."
+            "description": "⚠️ POST /api/admin/service-sales (createServiceSales). **Bookings created from then on for a visit in the period get the sale price** (existing bookings keep theirs). Paris dates, inclusive, the start today or later; all items or none. `400 VALIDATION_FAILED` per item (`items[i]`), `409 SALE_OVERLAP` with `saleConflicts`. **Invented example dates and price: edit them before sending** (the price must be below the service's regular price).\n\n**Idempotency-Key** comes from `saleIdempotencyKey` (filled once with a UUID while empty): repeat without changes → `200` with `Idempotent-Replayed: true`; same key with another body → `422 IDEMPOTENCY_KEY_REUSED`. Clear the variable for a new batch. Saves the first sale's id as `saleId`."
           }
         },
         {
@@ -2955,7 +2955,7 @@
                 "{{saleId}}"
               ]
             },
-            "description": "⚠️ PATCH /api/admin/service-sales/{saleId} (updateServiceSale). Any of salePriceCents, startsOn, endsOn; same checks as creating. **Changes the price of real visits.** Invented example: edit before sending."
+            "description": "⚠️ PATCH /api/admin/service-sales/{saleId} (updateServiceSale). Only a sale that has not started (otherwise `409 SALE_ALREADY_STARTED`: end it instead). Any of salePriceCents, startsOn, endsOn; same checks as creating. Existing bookings keep their price. Invented example: edit before sending."
           }
         },
         {
@@ -3001,7 +3001,7 @@
                 "end"
               ]
             },
-            "description": "⚠️ POST /api/admin/service-sales/{saleId}/end (endServiceSale). Only an active sale; visits from now on get the regular price. Otherwise `409 SALE_NOT_ACTIVE`."
+            "description": "⚠️ POST /api/admin/service-sales/{saleId}/end (endServiceSale). Cancels an active sale now; bookings already made keep their price, new ones get the regular price. Otherwise `409 SALE_NOT_ACTIVE`."
           }
         },
         {

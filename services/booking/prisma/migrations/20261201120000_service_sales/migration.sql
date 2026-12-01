@@ -1,8 +1,24 @@
--- Seasonal sales of services (docs/booking.md, "Сезонні акції"): a sale
--- price of one service for a period, managed by the admin API. Additive:
--- two new tables. The old single sale (Service.salePriceCents / saleEndsAt)
+-- Seasonal sales of services (docs/booking.md, "Ціни й сезонні акції"): a
+-- sale price of one service for a period, managed by the admin API.
+-- Additive: two new tables and two nullable columns of "Booking". The old single sale (Service.salePriceCents / saleEndsAt)
 -- is copied into ServiceSale and left in place (deprecated) for older API
 -- versions during rollout and after a rollback; this version no longer reads it.
+
+-- The price of a booking stays its snapshot ("priceCents", what the visit
+-- costs); a booking created during a sale also records the regular price
+-- and the sale price applied. NULL for existing bookings (their price is not
+-- touched) and for bookings written by an older API version.
+ALTER TABLE "Booking" ADD COLUMN "regularPriceCents" INTEGER,
+ADD COLUMN "salePriceCents" INTEGER;
+
+ALTER TABLE "Booking"
+    ADD CONSTRAINT "Booking_sale_price" CHECK (
+        "salePriceCents" IS NULL
+        OR ("salePriceCents" = "priceCents" AND "regularPriceCents" IS NOT NULL AND "salePriceCents" < "regularPriceCents")
+    ),
+    ADD CONSTRAINT "Booking_regular_price" CHECK (
+        "regularPriceCents" IS NULL OR "salePriceCents" IS NOT NULL OR "regularPriceCents" = "priceCents"
+    );
 
 -- CreateTable
 CREATE TABLE "ServiceSale" (
@@ -64,9 +80,8 @@ ALTER TABLE "ServiceSale"
 -- an expired one no longer changes any price, and a price of 0 is not a
 -- sale price any more (ServiceSale_price_positive).
 -- startsAt = the moment of the migration: the old sale had no start (it
--- applied from whenever it was set, by the moment of booking), and with the
--- price now decided by the date of the visit only visits from now on matter;
--- visits before the migration already happened. Author: none (null), the
+-- applied by the moment of booking); a sale now covers visit dates, and a
+-- period cannot start in the past. Existing bookings keep their price. Author: none (null), the
 -- old sale was set by a data migration, not by an admin.
 INSERT INTO "ServiceSale" ("id", "serviceId", "salePriceCents", "startsAt", "endsAt", "endedEarlyAt",
                            "createdByProfileId", "updatedByProfileId", "createdAt", "updatedAt")

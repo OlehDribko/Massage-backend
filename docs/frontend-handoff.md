@@ -233,32 +233,35 @@ cancelled = закрита (помилкова / дубль / відкликан
 ## Сезонні акції («Offre de saison»; гілка `feature/seasonal-sales`)
 
 ```
-Правило (власник, 2026-12-01): ціну візиту визначає ДАТА ВІЗИТУ (startsAt), а не момент запису. Оплата на місці.
+Правило (власник, 2026-12-01): ЦІНА ФІКСУЄТЬСЯ В МОМЕНТ ЗАПИСУ. Якщо на момент запису існує акція послуги, що покриває
+дату візиту (startsAt), запис отримує акційну ціну, інакше звичайну. Пізніші зміни акцій і перенесення ціну запису не змінюють.
 Акція — нижча ціна одного варіанту послуги на період дат Europe/Paris включно (00:00 першого дня — 24:00 останнього).
 
 1. Каталог (публічний): GET /api/services, GET /api/services/{id}
-   Як і раніше: priceCents (звичайна), effectivePriceCents / salePriceCents / saleEndsAt — для візиту, що починається ЗАРАЗ.
+   Як і раніше: priceCents (звичайна), effectivePriceCents / salePriceCents / saleEndsAt — для моменту «зараз».
    Нове: sales: [{ salePriceCents, startsAt, endsAt }] — діючі й майбутні акції варіанту в межах горизонту (сьогодні + 45 днів), за startsAt.
    Ціна вибраного слоту = salePriceCents акції, де startsAt <= слот < endsAt; інакше priceCents. Підпис — «Offre de saison» (назви акції немає).
-   Тобто на кроці вибору дня/часу показуй ціну саме цього дня, а не effectivePriceCents.
+   Тобто на кроці вибору дня/часу показуй ціну саме цього дня, а не effectivePriceCents. Остаточну ціну дає відповідь створення запису.
 
 2. Запис клієнта й адмінки: booking.service = { id, name, durationMinutes, priceCents, regularPriceCents, salePriceCents, currency }
-   priceCents — скільки коштує візит ЗАРАЗ (акційна, якщо акція покриває startsAt); regularPriceCents — звичайна ціна на момент запису;
-   salePriceCents — застосована акційна ціна або null (тоді «Offre de saison» не показувати).
-   Ціна може змінитися: після перенесення в акцію/з акції, після зміни, дострокового завершення чи видалення акції. Бери з останньої відповіді.
+   priceCents — ціна візиту (зафіксована під час запису); salePriceCents ≠ null → показуй regularPriceCents перекресленою і «Offre de saison».
+   Ціна не змінюється ні після перенесення, ні після змін акції. Записи до цього релізу: regularPriceCents = priceCents, salePriceCents = null.
 
 3. Адмінка акцій (лише admin):
    GET /api/admin/services → { timeZone, services: [{ id, name, durationMinutes, priceCents, currency, sales: [AdminSale] }] }
    AdminSale = { id, serviceId, salePriceCents, startsOn, endsOn, startsAt, endsAt, status: "scheduled"|"active"|"finished",
                  endedEarlyAt, createdByProfileId, updatedByProfileId, createdAt, updatedAt }
    POST /api/admin/service-sales + Idempotency-Key { startsOn, endsOn, items: [{ serviceId, salePriceCents }] } → 201 { timeZone, sales }
-     Усе або нічого. 400 VALIDATION_FAILED: errors[].field = ["items", i, "serviceId"|"salePriceCents"] або ["endsOn"] — підсвічуй рядок i.
-     409 SALE_OVERLAP: saleConflicts: [{ itemIndex, serviceId, serviceName, sale: { id, salePriceCents, startsOn, endsOn, … } }].
+     Усе або нічого. 400 VALIDATION_FAILED: errors[].field = ["items", i, "serviceId"|"salePriceCents"], ["startsOn"] або ["endsOn"] — підсвічуй поле/рядок.
+     409 SALE_OVERLAP: saleConflicts: [{ itemIndex, serviceId, serviceName, sale: { id, salePriceCents, startsOn, endsOn, … } }]
+       → «Акція вже діє, спочатку скасуйте попередню».
      Ключ — один на пакет; повтор після тайм-ауту з тим самим ключем і тілом → 200 + Idempotent-Replayed.
-   PATCH /api/admin/service-sales/{id} { salePriceCents?, startsOn?, endsOn? } → 200 { timeZone, sale, changed }
-   POST /api/admin/service-sales/{id}/end → 200 { timeZone, sale } (лише діюча; інакше 409 SALE_NOT_ACTIVE)
-   DELETE /api/admin/service-sales/{id} → 200 { id, deleted: true } (лише ще не почата; інакше 409 SALE_ALREADY_STARTED — запропонуй «Завершити»)
-   Перевірки: endsOn ≥ сьогодні (Париж), startsOn ≤ endsOn, 0 < salePriceCents < звичайна ціна (цілі центи), послуга не архівна.
+   status "scheduled" (ще не почалася): PATCH /api/admin/service-sales/{id} { salePriceCents?, startsOn?, endsOn? } → 200 { timeZone, sale, changed }
+                                         DELETE /api/admin/service-sales/{id} → 200 { id, deleted: true }
+   status "active": змінювати й видаляти не можна (409 SALE_ALREADY_STARTED); лише «Скасувати акцію»:
+                    POST /api/admin/service-sales/{id}/end → 200 { timeZone, sale } (крок підтвердження — на frontend; наявні записи зберігають ціну)
+   status "finished": лише перегляд.
+   Перевірки: startsOn ≥ сьогодні (Париж), startsOn ≤ endsOn, 0 < salePriceCents < звичайна ціна (цілі центи), послуга не архівна.
    503 SALE_BUSY { retryAfterSeconds } → повтор.
 4. Подарунковий сертифікат: сума заявки довільна (amountCents); якщо підставляєш ціну послуги — effectivePriceCents (ціна зараз).
 ```

@@ -13,7 +13,12 @@ import type { CreateSalesRequest, UpdateSaleRequest } from "./service-sale.schem
  * services concerned (FOR UPDATE, in id order): two writers of the same
  * service wait for each other, so the check "at most one sale of a service
  * at any moment" and the write are atomic. Bookings do not take these locks:
- * the price of a visit is computed when it is read (catalog/pricing.ts).
+ * a booking reads the sales existing when it is created and stores its price
+ * (catalog/pricing.ts); later changes of sales never touch it.
+ *
+ * Owner's rules (2026-12-01): a sale starts today (Paris) or later; a sale
+ * that has started cannot be changed, only ended (POST /:id/end); a sale
+ * that has not started can be changed or deleted.
  */
 
 export type SaleStatus = "scheduled" | "active" | "finished";
@@ -98,18 +103,24 @@ export const createServiceSaleService = ({
     return new Map(services.map((service) => [service.id, service]));
   };
 
-  /** Checks of the dates shared by create and change: start not after end, end today or later (Paris). */
+  /** Checks of the dates shared by create and change: the start today (Paris) or later, the end not before the start. */
   const dateErrors = (startsOn: LocalDate, endsOn: LocalDate): FieldError[] => {
     const today = localDateTimeOf(now(), timeZone).date;
     const errors: FieldError[] = [];
+    if (daysBetween(today, startsOn) < 0) {
+      errors.push({ field: ["startsOn"], message: `must be today (${today}) or later` });
+    }
     if (daysBetween(startsOn, endsOn) < 0) {
       errors.push({ field: ["endsOn"], message: "must not be before startsOn" });
     }
-    if (daysBetween(today, endsOn) < 0) {
-      errors.push({ field: ["endsOn"], message: `must be today (${today}) or later` });
-    }
     return errors;
   };
+
+  const alreadyStarted = (sale: ServiceSale, current: Date) =>
+    new AppError(409, "This sale has already started: it can only be ended", {
+      code: "SALE_ALREADY_STARTED",
+      details: { saleStatus: saleStatus(sale, current) },
+    });
 
   const priceErrors = (service: Service | undefined, salePriceCents: number, path: (string | number)[]): FieldError[] => {
     if (service === undefined) {
@@ -236,15 +247,19 @@ export const createServiceSaleService = ({
   };
 
   /**
-   * Changes the price and/or the dates, with the checks of a new sale on the
-   * result (dates, price below the regular price, service not archived, no
-   * overlap with another sale of the service). Dates not given keep the
-   * current bounds exactly. Changing a date clears endedEarlyAt (the period
-   * is set anew). Repeating a request changes nothing (changed: false).
+   * Changes the price and/or the dates of a sale that has not started yet
+   * (409 SALE_ALREADY_STARTED otherwise), with the checks of a new sale on
+   * the result (dates, price below the regular price, service not archived,
+   * no overlap with another sale of the service). Dates not given keep the
+   * current bounds. Existing bookings keep their price. Repeating a request
+   * changes nothing (changed: false).
    */
   const update = (admin: UserProfile, id: string, request: UpdateSaleRequest): Promise<SaleWriteResult> =>
     transaction(async (tx) => {
       const { sale, service } = await lockSale(tx, id);
+      if (sale.startsAt.getTime() <= now().getTime()) {
+        throw alreadyStarted(sale, now());
+      }
       const current = saleDatesOf(sale, timeZone);
       const startsOn = request.startsOn ?? current.startsOn;
       const endsOn = request.endsOn ?? current.endsOn;
@@ -270,14 +285,12 @@ export const createServiceSaleService = ({
           sale: conflictView(other),
         })),
       );
-      const moved = startsAt.getTime() !== sale.startsAt.getTime() || endsAt.getTime() !== sale.endsAt.getTime();
       const updated = await tx.serviceSale.update({
         where: { id },
         data: {
           salePriceCents,
           startsAt,
           endsAt,
-          ...(moved ? { endedEarlyAt: null } : {}),
           updatedByProfileId: admin.id,
           updatedAt: now(),
         },
@@ -285,7 +298,10 @@ export const createServiceSaleService = ({
       return { sale: updated, changed: true };
     });
 
-  /** Ends an active sale now (endsAt = endedEarlyAt = now); 409 SALE_NOT_ACTIVE otherwise. */
+  /**
+   * Ends (cancels) an active sale now: endsAt = endedEarlyAt = now; 409
+   * SALE_NOT_ACTIVE otherwise. Bookings already made keep their price.
+   */
   const end = (admin: UserProfile, id: string): Promise<SaleWriteResult> =>
     transaction(async (tx) => {
       const { sale } = await lockSale(tx, id);
@@ -310,10 +326,7 @@ export const createServiceSaleService = ({
       const { sale } = await lockSale(tx, id);
       const current = now();
       if (sale.startsAt.getTime() <= current.getTime()) {
-        throw new AppError(409, "Only a sale that has not started can be deleted; end it instead", {
-          code: "SALE_ALREADY_STARTED",
-          details: { saleStatus: saleStatus(sale, current) },
-        });
+        throw alreadyStarted(sale, current);
       }
       await tx.serviceSale.delete({ where: { id } });
     });

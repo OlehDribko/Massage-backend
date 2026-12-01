@@ -28,7 +28,8 @@ export type PublicServiceView = {
   /**
    * Active and upcoming sales of the service that overlap the booking
    * horizon (now … end of the local day today + horizonDays), by start: a
-   * visit starting in [startsAt, endsAt) costs salePriceCents.
+   * booking created now for a visit starting in [startsAt, endsAt) gets
+   * salePriceCents.
    */
   sales: { salePriceCents: number; startsAt: string; endsAt: string }[];
 };
@@ -70,8 +71,9 @@ export type CatalogService = ReturnType<typeof createCatalogService>;
  * maintained with data migrations (docs/booking.md, "Каталог послуг"): no
  * admin routes create, change or delete services. A service is bookable while
  * archivedAt is null. Bookings keep their own snapshot of name, duration and
- * regular price; the price of a visit also depends on seasonal sales
- * (pricing.ts), which the admin manages (service-sale.service.ts).
+ * price, fixed when booked: the seasonal sale covering the visit at that
+ * moment, if any (pricing.ts); sales are managed by the admin
+ * (service-sale.service.ts).
  */
 export const createCatalogService = ({
   prisma,

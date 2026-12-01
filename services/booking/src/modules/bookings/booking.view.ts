@@ -1,6 +1,6 @@
 import type { AdminNotificationStatus, ClientNotificationStatus } from "../../notifications/status.js";
 import type { BookingRules } from "../schedule/booking-rules.js";
-import { visitPrice, type SalePeriod } from "../catalog/pricing.js";
+import { storedBookingPrice } from "../catalog/pricing.js";
 import type { WorkingTime } from "../schedule/working-time.js";
 import { cancellationAllowed, phaseOf, rescheduleAllowed, rescheduleDeadline, type BookingPhase } from "./booking.rules.js";
 import type { BookingWithClient } from "./booking.service.js";
@@ -21,11 +21,11 @@ type BookingViewBase = {
   startsAt: string;
   endsAt: string;
   /**
-   * Name, duration and regular price: snapshot taken when the booking was
-   * created. priceCents is what the VISIT costs: the sale price when a
-   * seasonal sale of the service covers startsAt (decided when read, so a
-   * reschedule or a change of the sale changes it), otherwise
-   * regularPriceCents.
+   * Snapshot taken when the booking was created; never changed afterwards
+   * (rescheduling, changes of sales or of the catalogue). priceCents is what
+   * the visit costs: the sale price when a seasonal sale covered its start
+   * at booking time (then salePriceCents = priceCents and regularPriceCents
+   * is the crossed-out price), otherwise the regular price.
    */
   service: {
     id: string;
@@ -78,8 +78,8 @@ export type AdminBookingView = BookingViewBase & {
 };
 
 /** Base view; allowedActions.reschedule is set by the client view (the admin never reschedules). */
-const toBaseView = (booking: BookingWithClient, now: Date, rules: BookingRules, sales: readonly SalePeriod[]): BookingViewBase => {
-  const price = visitPrice(booking, sales);
+const toBaseView = (booking: BookingWithClient, now: Date, rules: BookingRules): BookingViewBase => {
+  const price = storedBookingPrice(booking);
   const active = booking.status === "confirmed";
   const history: BookingHistoryEntry[] = [
     { type: "created", at: booking.createdAt.toISOString() },
@@ -135,10 +135,9 @@ export const toClientBookingView = (
   now: Date,
   rules: BookingRules,
   working: WorkingTime | null,
-  sales: readonly SalePeriod[],
   notification: ClientNotificationStatus | null = null,
 ): ClientBookingView => {
-  const base = toBaseView(booking, now, rules, sales);
+  const base = toBaseView(booking, now, rules);
   if (booking.status === "cancelled") {
     return { ...base, deadlines: { rescheduleUntil: null, cancelUntil: null }, notification };
   }
@@ -168,10 +167,9 @@ export const toAdminBookingView = (
   booking: BookingWithClient,
   now: Date,
   rules: BookingRules,
-  sales: readonly SalePeriod[],
   notifications: AdminNotificationStatus[] = [],
 ): AdminBookingView => ({
-  ...toBaseView(booking, now, rules, sales),
+  ...toBaseView(booking, now, rules),
   // The client's own reschedule rights are not the admin's actions.
   allowedActions: { reschedule: false, cancel: booking.status === "confirmed" && cancellationAllowed(booking.startsAt, now) },
   client: { profileId: booking.client.id, ...clientContacts(booking), deleted: booking.client.deletedAt !== null },

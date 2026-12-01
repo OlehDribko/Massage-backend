@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { pricingAt, saleAt, visitPrice, type SalePeriod } from "../src/modules/catalog/pricing.js";
+import { bookingPriceAt, pricingAt, saleAt, storedBookingPrice, type SalePeriod } from "../src/modules/catalog/pricing.js";
 import { saleDatesOf, salePeriodOf, saleStatus } from "../src/modules/catalog/service-sale.service.js";
 import { localDateTimeToInstant } from "../src/modules/schedule/zoned-time.js";
 
-// Seasonal sales (owner's decision 2026-12-01): the price of a visit is
-// decided by its start; a sale covers 00:00 of its first Paris date to 24:00
-// of its last.
+// Seasonal sales (owner's decisions 2026-12-01): a booking gets the price of
+// the sale that covers its start when it is created, stored in the booking;
+// a sale covers 00:00 of its first Paris date to 24:00 of its last.
 
 const PARIS = "Europe/Paris";
 const SERVICE = "11111111-1111-4111-8111-111111111111";
@@ -84,11 +84,11 @@ describe("catalogue prices at a moment", () => {
   });
 });
 
-describe("the price of a visit is decided by its start", () => {
+describe("the price of a new booking: the sale covering its start at booking time", () => {
   const sales = [sale("2027-01-10", "2027-01-12")];
+  const at = (date: string, time: string, priceCents = 8500) => bookingPriceAt({ id: SERVICE, priceCents }, sales, local(date, time));
 
-  it("a visit in the period costs the sale price, before and after it the regular price", () => {
-    const at = (date: string, time: string) => visitPrice({ serviceId: SERVICE, priceCents: 8500, startsAt: local(date, time) }, sales);
+  it("a start in the period gets the sale price, before and after it the regular price", () => {
     expect(at("2027-01-10", "09:00")).toEqual({ priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900 });
     expect(at("2027-01-12", "19:00")).toEqual({ priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900 });
     expect(at("2027-01-09", "19:00")).toEqual({ priceCents: 8500, regularPriceCents: 8500, salePriceCents: null });
@@ -96,6 +96,15 @@ describe("the price of a visit is decided by its start", () => {
   });
 
   it("only the start counts: a session starting at 23:30 on the last day is on sale even if it ends after midnight", () => {
-    expect(visitPrice({ serviceId: SERVICE, priceCents: 8500, startsAt: local("2027-01-12", "23:30") }, sales).priceCents).toBe(6900);
+    expect(at("2027-01-12", "23:30").priceCents).toBe(6900);
+  });
+
+  it("a sale price no longer below the regular price (the catalogue lowered it) is not applied", () => {
+    expect(at("2027-01-11", "10:00", 6900)).toEqual({ priceCents: 6900, regularPriceCents: 6900, salePriceCents: null });
+  });
+
+  it("a stored booking shows its own price; one from before sales shows it as regular", () => {
+    expect(storedBookingPrice({ priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900 })).toEqual({ priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900 });
+    expect(storedBookingPrice({ priceCents: 6500, regularPriceCents: null, salePriceCents: null })).toEqual({ priceCents: 6500, regularPriceCents: 6500, salePriceCents: null });
   });
 });

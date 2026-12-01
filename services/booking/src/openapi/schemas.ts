@@ -73,7 +73,7 @@ export const errorSchema = z
     saleStatus: z
       .enum(["scheduled", "active", "finished"])
       .optional()
-      .meta({ description: "SALE_NOT_ACTIVE, SALE_ALREADY_STARTED: the sale's current status" }),
+      .meta({ description: "SALE_NOT_ACTIVE, SALE_ALREADY_STARTED (change or delete of a sale that has started): the sale's current status" }),
     conflicts: z
       .array(z.strictObject({ bookingId: uuid, startsAt: instant, endsAt: instant, serviceName: z.string() }))
       .optional()
@@ -137,7 +137,7 @@ export const publicServiceSchema = z
       )
       .meta({
         description:
-          "Active and upcoming seasonal sales (\"Offre de saison\") overlapping the booking horizon, by start. A visit whose start lies in [startsAt, endsAt) costs salePriceCents; use it to show the price of the chosen day",
+          "Active and upcoming seasonal sales (\"Offre de saison\") overlapping the booking horizon, by start. A booking created now for a visit whose start lies in [startsAt, endsAt) gets salePriceCents; use it to show the price of the chosen day",
       }),
   })
   .meta({
@@ -328,12 +328,12 @@ const bookingBase = {
       id: uuid,
       name: z.string(),
       durationMinutes: z.int(),
-      priceCents: cents.meta({ description: "What the visit costs: the seasonal sale price when a sale of the service covers startsAt, otherwise regularPriceCents. Decided when read: rescheduling, or a change, early end or deletion of the sale changes it. Paid on site" }),
-      regularPriceCents: cents.meta({ description: "Regular price when the booking was created (snapshot)" }),
-      salePriceCents: cents.nullable().meta({ description: "The sale price applied to this visit; null when no sale covers its start" }),
+      priceCents: cents.meta({ description: "What the visit costs, fixed when the booking was created: the seasonal sale price if a sale covered startsAt then, otherwise the regular price. Rescheduling and later changes of sales never change it. Paid on site" }),
+      regularPriceCents: cents.meta({ description: "Regular price when the booking was created; show it crossed out when salePriceCents is set" }),
+      salePriceCents: cents.nullable().meta({ description: "The sale price applied when the booking was created (= priceCents); null when none" }),
       currency: z.string(),
     })
-    .meta({ description: "Name, duration and regular price are a snapshot taken when the booking was created (catalogue changes do not alter them); priceCents follows the seasonal sales" }),
+    .meta({ description: "Snapshot taken when the booking was created; never changed afterwards (rescheduling, changes of sales or of the catalogue)" }),
   payment: z.literal("on_site").meta({ description: "Paid at the studio; no online payment" }),
   cancellation: z.strictObject({ by: z.enum(["client", "admin"]), at: instant, reason: z.string().nullable() }).nullable(),
   allowedActions: z
@@ -462,7 +462,7 @@ export const adminSaleSchema = z
     id: uuid,
     serviceId: uuid,
     salePriceCents: cents.meta({ description: "Sale price, integer euro cents (> 0 and below the regular price when set)" }),
-    startsOn: localDate.meta({ description: "First date (Europe/Paris), inclusive: from 00:00" }),
+    startsOn: localDate.meta({ description: "First date (Europe/Paris), inclusive: from 00:00; today or later when set" }),
     endsOn: localDate.meta({ description: "Last date (Europe/Paris), inclusive: until 24:00 (the date of the early end when ended early)" }),
     startsAt: instant.meta({ description: "Start of the period, inclusive" }),
     endsAt: instant.meta({ description: "End of the period, exclusive (the moment of the early end when ended early)" }),

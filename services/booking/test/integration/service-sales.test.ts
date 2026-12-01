@@ -13,9 +13,9 @@ import {
   type BookingStack,
 } from "./helpers/booking-app.js";
 
-// Seasonal sales (owner's decision 2026-12-01) over HTTP against real
-// PostgreSQL: the admin API, the public catalogue, and the price of a visit
-// decided by its date. Clock: Monday 2027-03-01 07:00 Paris.
+// Seasonal sales (owner's decisions 2026-12-01) over HTTP against real
+// PostgreSQL: the admin API, the public catalogue, and the price fixed in a
+// booking when it is created. Clock: Monday 2027-03-01 07:00 Paris.
 
 let stack: BookingStack;
 let users: Awaited<ReturnType<typeof createUsers>>;
@@ -64,7 +64,7 @@ const firstSaleId = (response: request.Response): string => {
 };
 
 const priceSchema = z.object({ priceCents: z.number(), regularPriceCents: z.number(), salePriceCents: z.number().nullable() });
-/** The visit price of a booking, as the client and as the admin see it (they must agree). */
+/** The price of a booking, as the client and as the admin see it (they must agree). */
 const visitPriceOf = async (id: string, token = users.clientA) => {
   const own = z.object({ booking: z.object({ service: priceSchema }) }).parse((await request(stack.app).get(`/api/bookings/${id}`).set(bearer(token))).body).booking.service;
   const admin = z.object({ booking: z.object({ service: priceSchema }) }).parse((await request(stack.app).get(`/api/admin/bookings/${id}`).set(asAdmin())).body).booking.service;
@@ -179,14 +179,15 @@ describe("creating sales: one period, several services, all or nothing", () => {
     expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "ServiceSale"`)).toBe(0);
   });
 
-  it("dates: start not after end; the end today (Paris) or later — a past start is allowed", async () => {
+  it("dates: the start today (Paris) or later, the end not before the start", async () => {
     const reversed = await createSales({ startsOn: "2027-03-05", endsOn: "2027-03-03", items: [{ serviceId: tuina, salePriceCents: 6900 }] });
     expect(reversed.body).toMatchObject({ code: "VALIDATION_FAILED", errors: [{ field: ["endsOn"], message: "must not be before startsOn" }] });
-    const past = await createSales({ startsOn: "2027-02-20", endsOn: "2027-02-28", items: [{ serviceId: tuina, salePriceCents: 6900 }] });
-    expect(past.body).toMatchObject({ code: "VALIDATION_FAILED", errors: [{ field: ["endsOn"], message: "must be today (2027-03-01) or later" }] });
-    const today = await createSales({ startsOn: "2027-02-20", endsOn: "2027-03-01", items: [{ serviceId: tuina, salePriceCents: 6900 }] });
+    const past = await createSales({ startsOn: "2027-02-28", endsOn: "2027-03-05", items: [{ serviceId: tuina, salePriceCents: 6900 }] });
+    expect(past.body).toMatchObject({ code: "VALIDATION_FAILED", errors: [{ field: ["startsOn"], message: "must be today (2027-03-01) or later" }] });
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "ServiceSale"`)).toBe(0);
+    const today = await createSales({ startsOn: "2027-03-01", endsOn: "2027-03-01", items: [{ serviceId: tuina, salePriceCents: 6900 }] });
     expect(today.status).toBe(201);
-    expect(salesOf(today)[0]).toMatchObject({ status: "active" });
+    expect(salesOf(today)[0]).toMatchObject({ status: "active", startsAt: "2027-02-28T23:00:00.000Z" });
   });
 
   it("overlapping an existing sale of the service: 409 SALE_OVERLAP listing it, nothing created; adjacent periods are fine", async () => {
@@ -220,8 +221,15 @@ describe("creating sales: one period, several services, all or nothing", () => {
   });
 });
 
-describe("the price of a visit is decided by its date", () => {
-  it("bounds of the period: 00:00 of the first date to 24:00 of the last", async () => {
+/** The price columns of a booking row. */
+const priceRow = async (id: string) => {
+  const result = await stack.db.query("admin", `SELECT "priceCents", "regularPriceCents", "salePriceCents" FROM "Booking" WHERE id = '${id}'`);
+  const row: unknown = result.rows[0];
+  return z.object({ priceCents: z.number(), regularPriceCents: z.number().nullable(), salePriceCents: z.number().nullable() }).parse(row);
+};
+
+describe("the price is fixed when the booking is created", () => {
+  it("bounds of the period: 00:00 of the first date to 24:00 of the last; stored in the booking and its event", async () => {
     await createSales({ startsOn: "2027-03-03", endsOn: "2027-03-05", items: [{ serviceId: tuina, salePriceCents: 6900 }] }).expect(201);
     const before = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-02", "19:00")));
     const first = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-03", "09:00")));
@@ -231,12 +239,57 @@ describe("the price of a visit is decided by its date", () => {
     expect(await visitPriceOf(first)).toEqual({ priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900 });
     expect(await visitPriceOf(last)).toEqual({ priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900 });
     expect(await visitPriceOf(after)).toEqual({ priceCents: 8500, regularPriceCents: 8500, salePriceCents: null });
-    // Booking.priceCents stores the regular price; the event of the booking carries the visit price.
-    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "Booking" WHERE "priceCents" = 8500`)).toBe(4);
+    expect(await priceRow(first)).toEqual({ priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900 });
+    expect(await priceRow(before)).toEqual({ priceCents: 8500, regularPriceCents: 8500, salePriceCents: null });
+    // The event (emails) carries the booking's price.
     const payload = await stack.db.query("admin", `SELECT payload -> 'service' ->> 'priceCents' AS price FROM "OutboxEvent" WHERE "aggregateId" = '${first}'`);
     expect(payload.rows).toEqual([{ price: "6900" }]);
     // Another service is not on sale.
     expect(await visitPriceOf(bookingIdOf(await book(users.clientB, shiatsu, paris("2027-03-04", "10:00"))), users.clientB)).toMatchObject({ priceCents: 9000 });
+  });
+
+  it("a booking made before the sale was created keeps the regular price (28 Nov for 10 Dec, sale 1–15 Dec created on 1 Dec)", async () => {
+    // Scaled to the test calendar: booked on 1 March for 10 March, sale 5–15 March created on 3 March.
+    const id = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-10", "10:00")));
+    stack.setNow(paris("2027-03-03", "08:00"));
+    await createSales({ startsOn: "2027-03-05", endsOn: "2027-03-15", items: [{ serviceId: tuina, salePriceCents: 6900 }] }).expect(201);
+    expect(await visitPriceOf(id)).toEqual({ priceCents: 8500, regularPriceCents: 8500, salePriceCents: null });
+    // A booking made now for the same day gets the sale price.
+    expect(await visitPriceOf(bookingIdOf(await book(users.clientB, tuina, paris("2027-03-10", "12:00"))), users.clientB)).toMatchObject({ priceCents: 6900 });
+  });
+
+  it("a booking made during a sale keeps the sale price after the sale is cancelled (ended early)", async () => {
+    // Booked on 2 March for 10 March during a sale 1–15 March; the sale is ended on 5 March.
+    const saleId = firstSaleId(await createSales({ startsOn: "2027-03-01", endsOn: "2027-03-15", items: [{ serviceId: tuina, salePriceCents: 6900 }] }));
+    stack.setNow(paris("2027-03-02", "08:00"));
+    const id = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-10", "10:00")));
+    stack.setNow(paris("2027-03-05", "08:00"));
+    const ended = await endSale(saleId);
+    expect(ended.body).toMatchObject({ sale: { status: "finished", endedEarlyAt: paris("2027-03-05", "08:00"), endsOn: "2027-03-05" } });
+    expect(await visitPriceOf(id)).toEqual({ priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900 });
+    // A new booking for the same day after the end: the regular price.
+    expect(await visitPriceOf(bookingIdOf(await book(users.clientB, tuina, paris("2027-03-10", "12:00"))), users.clientB)).toMatchObject({ priceCents: 8500 });
+    expect((await endSale(saleId)).body).toMatchObject({ code: "SALE_NOT_ACTIVE", saleStatus: "finished" });
+  });
+
+  it("changing or deleting a sale that has not started does not touch bookings already made", async () => {
+    const saleId = firstSaleId(await createSales({ startsOn: "2027-03-03", endsOn: "2027-03-05", items: [{ serviceId: tuina, salePriceCents: 6900 }] }));
+    const inside = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-04", "10:00")));
+    expect((await patchSale(saleId, { salePriceCents: 6000, endsOn: "2027-03-10" })).body).toMatchObject({ changed: true, sale: { salePriceCents: 6000, endsOn: "2027-03-10" } });
+    expect(await visitPriceOf(inside)).toMatchObject({ priceCents: 6900 });
+    expect((await deleteSale(saleId)).body).toEqual({ id: saleId, deleted: true });
+    expect(await visitPriceOf(inside)).toEqual({ priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900 });
+    expect((await deleteSale(saleId)).status).toBe(404);
+  });
+
+  it("rescheduling keeps the price: into a sale stays regular, out of a sale stays on sale", async () => {
+    await createSales({ startsOn: "2027-03-03", endsOn: "2027-03-05", items: [{ serviceId: tuina, salePriceCents: 6900 }] }).expect(201);
+    const regular = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-02", "10:00")));
+    const onSale = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-04", "10:00")));
+    expect((await reschedule(users.clientA, regular, paris("2027-03-04", "14:00"))).body).toMatchObject({ booking: { service: { priceCents: 8500, salePriceCents: null } } });
+    expect((await reschedule(users.clientA, onSale, paris("2027-03-08", "10:00"))).body).toMatchObject({ booking: { service: { priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900 } } });
+    const events = await stack.db.query("admin", `SELECT payload -> 'service' ->> 'priceCents' AS price FROM "OutboxEvent" WHERE "aggregateId" = '${onSale}' ORDER BY position`);
+    expect(events.rows).toEqual([{ price: "6900" }, { price: "6900" }]);
   });
 
   it("a sale over the March change of time (2027-03-28) covers the whole local days", async () => {
@@ -244,10 +297,8 @@ describe("the price of a visit is decided by its date", () => {
     await createSales({ startsOn: "2027-03-28", endsOn: "2027-03-28", items: [{ serviceId: tuina, salePriceCents: 6900 }] }).expect(201);
     const service = await request(stack.app).get(`/api/services/${tuina}`);
     expect(service.body).toMatchObject({ service: { sales: [{ salePriceCents: 6900, startsAt: "2027-03-27T23:00:00.000Z", endsAt: "2027-03-28T22:00:00.000Z" }] } });
-    const sunday = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-28", "19:00")));
-    const monday = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-29", "09:00")));
-    expect(await visitPriceOf(sunday)).toMatchObject({ priceCents: 6900 });
-    expect(await visitPriceOf(monday)).toMatchObject({ priceCents: 8500 });
+    expect(await visitPriceOf(bookingIdOf(await book(users.clientA, tuina, paris("2027-03-28", "19:00"))))).toMatchObject({ priceCents: 6900 });
+    expect(await visitPriceOf(bookingIdOf(await book(users.clientA, tuina, paris("2027-03-29", "09:00"))))).toMatchObject({ priceCents: 8500 });
   });
 
   it("a sale over the October change of time (2027-10-31) ends at 24:00 of the 25-hour day", async () => {
@@ -257,69 +308,37 @@ describe("the price of a visit is decided by its date", () => {
     expect(await visitPriceOf(bookingIdOf(await book(users.clientA, tuina, paris("2027-10-31", "19:00"))))).toMatchObject({ priceCents: 6900 });
     expect(await visitPriceOf(bookingIdOf(await book(users.clientA, tuina, paris("2027-11-01", "09:00"))))).toMatchObject({ priceCents: 8500 });
   });
+});
 
-  it("rescheduling into the sale lowers the price, out of it restores the regular price", async () => {
-    await createSales({ startsOn: "2027-03-03", endsOn: "2027-03-05", items: [{ serviceId: tuina, salePriceCents: 6900 }] }).expect(201);
-    const id = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-02", "10:00")));
-    expect(await visitPriceOf(id)).toMatchObject({ priceCents: 8500 });
-    expect((await reschedule(users.clientA, id, paris("2027-03-04", "10:00"))).body).toMatchObject({ booking: { service: { priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900 } } });
-    const moved = await stack.db.query("admin", `SELECT payload -> 'service' ->> 'priceCents' AS price FROM "OutboxEvent" WHERE "aggregateId" = '${id}' ORDER BY position`);
-    expect(moved.rows).toEqual([{ price: "8500" }, { price: "6900" }]);
-    expect((await reschedule(users.clientA, id, paris("2027-03-08", "10:00"))).body).toMatchObject({ booking: { service: { priceCents: 8500, salePriceCents: null } } });
-  });
-
-  it("changing the price or the dates of a sale changes the price of the visits at once", async () => {
+describe("managing a sale", () => {
+  it("a sale that has not started can be changed (with the checks of a new one); one that has started cannot be changed or deleted, only ended", async () => {
     const saleId = firstSaleId(await createSales({ startsOn: "2027-03-03", endsOn: "2027-03-05", items: [{ serviceId: tuina, salePriceCents: 6900 }] }));
-    const inside = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-04", "10:00")));
-    const later = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-08", "10:00")));
-
-    const cheaper = await patchSale(saleId, { salePriceCents: 6000 });
-    expect(cheaper.body).toMatchObject({ changed: true, sale: { salePriceCents: 6000 } });
-    expect(await visitPriceOf(inside)).toMatchObject({ priceCents: 6000 });
-
-    expect((await patchSale(saleId, { endsOn: "2027-03-10" })).body).toMatchObject({ sale: { endsOn: "2027-03-10" } });
-    expect(await visitPriceOf(later)).toMatchObject({ priceCents: 6000 });
-    expect((await patchSale(saleId, { endsOn: "2027-03-10" })).body).toMatchObject({ changed: false });
-
+    expect((await patchSale(saleId, { endsOn: "2027-03-06" })).body).toMatchObject({ changed: true, sale: { endsOn: "2027-03-06" } });
+    expect((await patchSale(saleId, { endsOn: "2027-03-06" })).body).toMatchObject({ changed: false });
     expect((await patchSale(saleId, { salePriceCents: 8500 })).body).toMatchObject({
       code: "VALIDATION_FAILED",
       errors: [{ field: ["salePriceCents"], message: "must be below the regular price (8500 cents)" }],
     });
-    // Overlap with another sale of the service.
+    expect((await patchSale(saleId, { startsOn: "2027-02-28" })).body).toMatchObject({
+      code: "VALIDATION_FAILED",
+      errors: [{ field: ["startsOn"], message: "must be today (2027-03-01) or later" }],
+    });
     await createSales({ startsOn: "2027-03-12", endsOn: "2027-03-14", items: [{ serviceId: tuina, salePriceCents: 7000 }] }).expect(201);
-    expect((await patchSale(saleId, { endsOn: "2027-03-12" })).body).toMatchObject({ code: "SALE_OVERLAP", saleConflicts: [{ itemIndex: null, serviceId: tuina }] });
-    expect((await request(stack.app).patch("/api/admin/service-sales/00000000-0000-4000-8000-00000000dead").set(asAdmin()).send({ salePriceCents: 1 })).status).toBe(404);
-  });
-
-  it("ending a running sale early: visits from now on get the regular price, earlier ones keep the sale price", async () => {
-    const saleId = firstSaleId(await createSales({ startsOn: "2027-03-03", endsOn: "2027-03-05", items: [{ serviceId: tuina, salePriceCents: 6900 }] }));
-    const earlier = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-03", "10:00")));
-    const future = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-05", "10:00")));
-
+    expect((await patchSale(saleId, { endsOn: "2027-03-12" })).body).toMatchObject({
+      code: "SALE_OVERLAP",
+      saleConflicts: [{ itemIndex: null, serviceId: tuina, sale: { startsOn: "2027-03-12", endsOn: "2027-03-14", salePriceCents: 7000 } }],
+    });
     expect((await endSale(saleId)).body).toMatchObject({ code: "SALE_NOT_ACTIVE", saleStatus: "scheduled" });
 
+    // Started: no change, no delete; ending is the only way.
     stack.setNow(paris("2027-03-04", "12:00"));
+    expect((await patchSale(saleId, { salePriceCents: 6000 })).body).toMatchObject({ code: "SALE_ALREADY_STARTED", saleStatus: "active" });
+    expect((await patchSale(saleId, { endsOn: "2027-03-10" })).status).toBe(409);
+    expect((await deleteSale(saleId)).body).toMatchObject({ code: "SALE_ALREADY_STARTED", saleStatus: "active" });
     const ended = await endSale(saleId);
-    expect(ended.status).toBe(200);
-    expect(ended.body).toMatchObject({
-      sale: { status: "finished", endsAt: paris("2027-03-04", "12:00"), endedEarlyAt: paris("2027-03-04", "12:00"), endsOn: "2027-03-04" },
-    });
-    expect(await visitPriceOf(earlier)).toMatchObject({ priceCents: 6900 });
-    expect(await visitPriceOf(future)).toMatchObject({ priceCents: 8500 });
-    expect((await endSale(saleId)).body).toMatchObject({ code: "SALE_NOT_ACTIVE", saleStatus: "finished" });
-    expect((await deleteSale(saleId)).body).toMatchObject({ code: "SALE_ALREADY_STARTED" });
-  });
-
-  it("deleting a sale that has not started restores the regular price; a running one cannot be deleted", async () => {
-    const saleId = firstSaleId(await createSales({ startsOn: "2027-03-03", endsOn: "2027-03-05", items: [{ serviceId: tuina, salePriceCents: 6900 }] }));
-    const id = bookingIdOf(await book(users.clientA, tuina, paris("2027-03-04", "10:00")));
-    expect(await visitPriceOf(id)).toMatchObject({ priceCents: 6900 });
-    expect((await deleteSale(saleId)).body).toEqual({ id: saleId, deleted: true });
-    expect(await visitPriceOf(id)).toEqual({ priceCents: 8500, regularPriceCents: 8500, salePriceCents: null });
-    expect((await deleteSale(saleId)).status).toBe(404);
-
-    const running = firstSaleId(await createSales({ startsOn: "2027-03-01", endsOn: "2027-03-02", items: [{ serviceId: tuina, salePriceCents: 6900 }] }));
-    expect((await deleteSale(running)).body).toMatchObject({ code: "SALE_ALREADY_STARTED", saleStatus: "active" });
+    expect(ended.body).toMatchObject({ sale: { status: "finished", endsAt: paris("2027-03-04", "12:00"), endedEarlyAt: paris("2027-03-04", "12:00"), endsOn: "2027-03-04" } });
+    expect((await patchSale(saleId, { salePriceCents: 6000 })).body).toMatchObject({ code: "SALE_ALREADY_STARTED", saleStatus: "finished" });
+    expect((await request(stack.app).patch("/api/admin/service-sales/00000000-0000-4000-8000-00000000dead").set(asAdmin()).send({ salePriceCents: 1 })).status).toBe(404);
   });
 });
 
@@ -332,7 +351,7 @@ describe("public catalogue (compatible fields plus sales)", () => {
   });
 
   it("an active sale fills the current fields; upcoming sales within the horizon are listed, later ones not", async () => {
-    await createSales({ startsOn: "2027-02-25", endsOn: "2027-03-02", items: [{ serviceId: tuina, salePriceCents: 6900 }] }).expect(201);
+    await createSales({ startsOn: "2027-03-01", endsOn: "2027-03-02", items: [{ serviceId: tuina, salePriceCents: 6900 }] }).expect(201);
     await createSales({ startsOn: "2027-04-10", endsOn: "2027-04-12", items: [{ serviceId: tuina, salePriceCents: 7500 }] }).expect(201);
     // The horizon ends with 2027-04-15 (today + 45): a sale from 04-16 is not shown yet.
     await createSales({ startsOn: "2027-04-16", endsOn: "2027-04-20", items: [{ serviceId: tuina, salePriceCents: 7000 }] }).expect(201);
@@ -344,7 +363,7 @@ describe("public catalogue (compatible fields plus sales)", () => {
       salePriceCents: 6900,
       saleEndsAt: "2027-03-02T23:00:00.000Z",
       sales: [
-        { salePriceCents: 6900, startsAt: "2027-02-24T23:00:00.000Z", endsAt: "2027-03-02T23:00:00.000Z" },
+        { salePriceCents: 6900, startsAt: "2027-02-28T23:00:00.000Z", endsAt: "2027-03-02T23:00:00.000Z" },
         { salePriceCents: 7500, startsAt: "2027-04-09T22:00:00.000Z", endsAt: "2027-04-12T22:00:00.000Z" },
       ],
     });

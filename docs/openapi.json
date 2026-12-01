@@ -3,7 +3,7 @@
   "info": {
     "title": "Massage booking API",
     "version": "1.0.0",
-    "description": "Booking API of the massage studio (modular monolith, one application). All payloads are JSON.\n\n## Try it out runs real operations\n\"Try it out\" sends real requests to **this server**, in the environment you opened the page from: bookings are created, profiles and schedules change, emails can be sent. Use test accounts and test data.\n\n## Sign-in happens in Firebase, not in this API\nGoogle, email/password and anonymous (guest) sign-in are done by the frontend with the **Firebase Authentication client SDK**. This API has no sign-in, sign-up or password routes. It only receives the resulting **Firebase ID token** in `Authorization: Bearer <token>` and verifies it on every request (signature, project, expiry, revocation, disabled account).\n\nTo try protected operations: obtain an ID token from your own Firebase session in the frontend (`await auth.currentUser.getIdToken()`), click **Authorize** and paste it. ID tokens expire after about an hour. The page does not keep the token after a reload. Never paste tokens of other people.\n\n## Who may do what\n- **Public** (no token): catalogue, availability, health, the marketing subscription form and its email links. A token sent to a public route is ignored.\n- **Guest**: Firebase anonymous session. Has a profile (`POST /api/me/sync`), sees and cancels own bookings, but **cannot book** (`BOOKING_NOT_READY` with `anonymous_session`).\n- **Registered client**: role `client`, not anonymous. To book or reschedule, the email must be verified and the profile needs a name and a phone (`bookingReadiness.blockers` lists what is missing).\n- **Gift card requests** (`POST /api/gift-card-requests`): the same profile requirements as booking (`GIFT_CARD_REQUEST_NOT_READY` with the same `blockers`); guests cannot submit.\n- **Administrator**: role `admin` (assigned by the owner with a command, never through the API), not anonymous, **verified email**. Only administrators use `/api/admin`; they do not book for themselves.\n- **Deleting the account** (`DELETE /api/me`): registered clients only, once nothing is pending (no booking that has not ended, no open gift card request). Afterwards the identity gets `403 ACCOUNT_DELETED` (or `401` once Firebase has deleted the user) everywhere.\n\nRoutes under `/api/me`, `/api/bookings`, `/api/gift-card-requests` and `/api/admin` exist only when Firebase is configured on the server; `/api/marketing` and `POST /api/me/marketing/subscription` only when marketing is enabled (otherwise `404 NOT_FOUND`).\n\n## Money\nInteger **euro cents**, currency `EUR` (8500 = 85,00 €).\n- **Seasonal sales** (\"Offre de saison\"): a lower price of one service for a period of Paris dates, inclusive (00:00 of the first date to 24:00 of the last). At most one sale of a service at any moment. Managed by the admin (`/api/admin/service-sales`).\n- **The price of a visit is decided by its date**, not by the moment of booking (payment on site, no prepayment): a visit whose start lies in a sale of its service costs the sale price, otherwise the regular price. Rescheduling into or out of a sale changes it; so do a change, an early end or the deletion of the sale. Booking views: `service.priceCents` (what the visit costs now), `service.regularPriceCents` (regular price when booked), `service.salePriceCents` (the sale applied, or `null`).\n- Catalogue: `priceCents` — regular price; `effectivePriceCents`, `salePriceCents`, `saleEndsAt` — for a visit starting **now** (`salePriceCents` and `saleEndsAt` only while a sale is active, otherwise `null`; exactly at `saleEndsAt` the regular price applies); `sales` — active and upcoming sales within the booking horizon, to show the price of the chosen day.\n- Prices in requests are not accepted.\n\n## Time\n- Requests: instants in ISO 8601 **with an offset** (`2027-03-02T08:00:00Z` or `2027-03-02T09:00:00+01:00`). Responses: UTC (`…Z`).\n- Business time zone: **Europe/Paris** (summer and winter time). Local dates are `YYYY-MM-DD`, local times `HH:MM`.\n- One minimum break of **15 minutes** between two sessions.\n- **Grid of starts:** every 15 minutes from the start of a free stretch: the start of a working interval, or the end of the previous session plus the break. The session must fit in the working interval (the break after the last session need not).\n- **Latest start 19:00** local time (inclusive).\n- **Working time** = the working intervals of the schedule (weekly rules or the exception of a date) minus closed dates and calendar blocks. Nights, non-working hours, days off and closed dates do not count; other clients' bookings do not reduce it.\n- A new start (booking or rescheduling) needs at least **2 h of working time** between now and the start (exactly 2 h is enough; otherwise `SLOT_UNAVAILABLE` `too_soon`) and must be before the end of the local day **today + 45 days**. Example with a 09:00–19:00 schedule: at 18:00 the earliest start is 10:00 the next working day.\n- **Rescheduling** by the client follows **the same rule**: allowed while the current start could still be booked as a new one, i.e. at least **2 h of working time** remain before it (exactly 2 h is enough). `deadlines.rescheduleUntil` is the last such moment, **inclusive** (possible while now ≤ it); `deadlines.cancelUntil` is exclusive (now < it). The service and the agreed price stay.\n- **Cancelling** (client or admin) only **before the start**.\n\n## Idempotency-Key\nRequired on `POST /api/bookings`, `POST /api/gift-card-requests` and `POST /api/admin/schedule/blocks` (the same rules; below for bookings; for blocks see that operation): 8–128 characters `[A-Za-z0-9_-]` (a UUID fits), one per booking attempt of the client. A repeat with the same key and the same request returns the original booking (`200`, header `Idempotent-Replayed: true`) with its original price, even after a sale has ended; no second booking or event. The same key with a different request is `422 IDEMPOTENCY_KEY_REUSED`. Rescheduling and cancelling are idempotent without a key: a repeat answers `changed: false`.\n\n## Email status\nBooking emails are separate from the booking status. `accepted` means **accepted by the email provider for sending, not delivered to the mailbox**. A failed email never cancels or changes the booking.\n\n## retryAfterSeconds\n- In errors (also the `Retry-After` header, and in the message): `AUTH_UNAVAILABLE` (5 s), `CALENDAR_BUSY` (2 s), `ACCOUNT_DELETION_BUSY` (2 s), `GIFT_CARD_REQUEST_BUSY` (2 s), `GIFT_CARD_REQUEST_LIMIT_REACHED` (until the oldest of the client's requests of the last 24 h is 24 h old), `CONFIRMATION_EMAIL_NOT_SENT`: the remaining resend block of the address after a provider rate limit (until the provider's Retry-After, or 10 minutes), otherwise 60 s. A retry before that sends nothing and answers `no_action`.\n- In `POST /api/me/marketing/subscription` with `outcome: \"no_action\"`: seconds until \"send again\" may send a new confirmation email (10-minute interval after a sent email; after a provider rate limit, until the provider's Retry-After).\n\n## Errors\n`{ \"message\": \"…\", \"code\": \"…\" }` plus fields of some codes (`errors`, `blockers`, `reason`, `retryAfterSeconds`, `currentConsentTextVersion`, `conflicts`, `activeBookings`, `openGiftCardRequests`). Unknown fields in request bodies are rejected (`400 VALIDATION_FAILED`). Malformed JSON: `400 INVALID_JSON`; body over 16 kB: `413 PAYLOAD_TOO_LARGE`; unknown route: `404 NOT_FOUND`."
+    "description": "Booking API of the massage studio (modular monolith, one application). All payloads are JSON.\n\n## Try it out runs real operations\n\"Try it out\" sends real requests to **this server**, in the environment you opened the page from: bookings are created, profiles and schedules change, emails can be sent. Use test accounts and test data.\n\n## Sign-in happens in Firebase, not in this API\nGoogle, email/password and anonymous (guest) sign-in are done by the frontend with the **Firebase Authentication client SDK**. This API has no sign-in, sign-up or password routes. It only receives the resulting **Firebase ID token** in `Authorization: Bearer <token>` and verifies it on every request (signature, project, expiry, revocation, disabled account).\n\nTo try protected operations: obtain an ID token from your own Firebase session in the frontend (`await auth.currentUser.getIdToken()`), click **Authorize** and paste it. ID tokens expire after about an hour. The page does not keep the token after a reload. Never paste tokens of other people.\n\n## Who may do what\n- **Public** (no token): catalogue, availability, health, the marketing subscription form and its email links. A token sent to a public route is ignored.\n- **Guest**: Firebase anonymous session. Has a profile (`POST /api/me/sync`), sees and cancels own bookings, but **cannot book** (`BOOKING_NOT_READY` with `anonymous_session`).\n- **Registered client**: role `client`, not anonymous. To book or reschedule, the email must be verified and the profile needs a name and a phone (`bookingReadiness.blockers` lists what is missing).\n- **Gift card requests** (`POST /api/gift-card-requests`): the same profile requirements as booking (`GIFT_CARD_REQUEST_NOT_READY` with the same `blockers`); guests cannot submit.\n- **Administrator**: role `admin` (assigned by the owner with a command, never through the API), not anonymous, **verified email**. Only administrators use `/api/admin`; they do not book for themselves.\n- **Deleting the account** (`DELETE /api/me`): registered clients only, once nothing is pending (no booking that has not ended, no open gift card request). Afterwards the identity gets `403 ACCOUNT_DELETED` (or `401` once Firebase has deleted the user) everywhere.\n\nRoutes under `/api/me`, `/api/bookings`, `/api/gift-card-requests` and `/api/admin` exist only when Firebase is configured on the server; `/api/marketing` and `POST /api/me/marketing/subscription` only when marketing is enabled (otherwise `404 NOT_FOUND`).\n\n## Money\nInteger **euro cents**, currency `EUR` (8500 = 85,00 €).\n- **Seasonal sales** (\"Offre de saison\"): a lower price of one service for a period of Paris dates, inclusive (00:00 of the first date to 24:00 of the last). At most one sale of a service at any moment. Managed by the admin (`/api/admin/service-sales`).\n- **The price is fixed when the booking is created**: if a sale existing at that moment covers the visit's start, the booking gets the sale price, otherwise the regular price. It is stored in the booking; rescheduling and later changes of sales (created, changed, ended, deleted) or of the catalogue never change it. Booking views: `service.priceCents` (what the visit costs), `service.regularPriceCents` (regular price when booked; show it crossed out when a sale applies), `service.salePriceCents` (the sale price applied, or `null`). Emails use the booking's price.\n- Catalogue: `priceCents` — regular price; `effectivePriceCents`, `salePriceCents`, `saleEndsAt` — for a visit starting **now** (`salePriceCents` and `saleEndsAt` only while a sale is active, otherwise `null`; exactly at `saleEndsAt` the regular price applies); `sales` — active and upcoming sales within the booking horizon, to show the price of the chosen day.\n- Prices in requests are not accepted.\n\n## Time\n- Requests: instants in ISO 8601 **with an offset** (`2027-03-02T08:00:00Z` or `2027-03-02T09:00:00+01:00`). Responses: UTC (`…Z`).\n- Business time zone: **Europe/Paris** (summer and winter time). Local dates are `YYYY-MM-DD`, local times `HH:MM`.\n- One minimum break of **15 minutes** between two sessions.\n- **Grid of starts:** every 15 minutes from the start of a free stretch: the start of a working interval, or the end of the previous session plus the break. The session must fit in the working interval (the break after the last session need not).\n- **Latest start 19:00** local time (inclusive).\n- **Working time** = the working intervals of the schedule (weekly rules or the exception of a date) minus closed dates and calendar blocks. Nights, non-working hours, days off and closed dates do not count; other clients' bookings do not reduce it.\n- A new start (booking or rescheduling) needs at least **2 h of working time** between now and the start (exactly 2 h is enough; otherwise `SLOT_UNAVAILABLE` `too_soon`) and must be before the end of the local day **today + 45 days**. Example with a 09:00–19:00 schedule: at 18:00 the earliest start is 10:00 the next working day.\n- **Rescheduling** by the client follows **the same rule**: allowed while the current start could still be booked as a new one, i.e. at least **2 h of working time** remain before it (exactly 2 h is enough). `deadlines.rescheduleUntil` is the last such moment, **inclusive** (possible while now ≤ it); `deadlines.cancelUntil` is exclusive (now < it). The service and the agreed price stay.\n- **Cancelling** (client or admin) only **before the start**.\n\n## Idempotency-Key\nRequired on `POST /api/bookings`, `POST /api/gift-card-requests` and `POST /api/admin/schedule/blocks` (the same rules; below for bookings; for blocks see that operation): 8–128 characters `[A-Za-z0-9_-]` (a UUID fits), one per booking attempt of the client. A repeat with the same key and the same request returns the original booking (`200`, header `Idempotent-Replayed: true`) with its original price, even after a sale has ended; no second booking or event. The same key with a different request is `422 IDEMPOTENCY_KEY_REUSED`. Rescheduling and cancelling are idempotent without a key: a repeat answers `changed: false`.\n\n## Email status\nBooking emails are separate from the booking status. `accepted` means **accepted by the email provider for sending, not delivered to the mailbox**. A failed email never cancels or changes the booking.\n\n## retryAfterSeconds\n- In errors (also the `Retry-After` header, and in the message): `AUTH_UNAVAILABLE` (5 s), `CALENDAR_BUSY` (2 s), `ACCOUNT_DELETION_BUSY` (2 s), `GIFT_CARD_REQUEST_BUSY` (2 s), `GIFT_CARD_REQUEST_LIMIT_REACHED` (until the oldest of the client's requests of the last 24 h is 24 h old), `CONFIRMATION_EMAIL_NOT_SENT`: the remaining resend block of the address after a provider rate limit (until the provider's Retry-After, or 10 minutes), otherwise 60 s. A retry before that sends nothing and answers `no_action`.\n- In `POST /api/me/marketing/subscription` with `outcome: \"no_action\"`: seconds until \"send again\" may send a new confirmation email (10-minute interval after a sent email; after a provider rate limit, until the provider's Retry-After).\n\n## Errors\n`{ \"message\": \"…\", \"code\": \"…\" }` plus fields of some codes (`errors`, `blockers`, `reason`, `retryAfterSeconds`, `currentConsentTextVersion`, `conflicts`, `activeBookings`, `openGiftCardRequests`). Unknown fields in request bodies are rejected (`400 VALIDATION_FAILED`). Malformed JSON: `400 INVALID_JSON`; body over 16 kB: `413 PAYLOAD_TOO_LARGE`; unknown route: `404 NOT_FOUND`."
   },
   "servers": [
     {
@@ -5339,7 +5339,7 @@
           "Admin: seasonal sales"
         ],
         "summary": "Create sales of several services for one period (all or nothing)",
-        "description": "One period of local dates (Europe/Paris), inclusive: from 00:00 of `startsOn` to 24:00 of `endsOn`; up to 100 items, one per service, each with its sale price in whole cents. Checks: `startsOn` ≤ `endsOn`, `endsOn` today or later; each service exists and is not archived; 0 < `salePriceCents` < its regular price. Invalid items are reported together (`400 VALIDATION_FAILED`, `errors[].field` = `[\"items\", index, \"serviceId\" | \"salePriceCents\"]`). A service that already has a sale overlapping the period: `409 SALE_OVERLAP` with `saleConflicts`. Nothing is written unless every item is valid. The price of every visit starting in the period changes at once (visits are priced by their date). Requires `Idempotency-Key`: a repeat with the same body returns the sales it created that still exist (`200`, `Idempotent-Replayed: true`); the same key with another body is `422 IDEMPOTENCY_KEY_REUSED`. Verified administrator only.",
+        "description": "One period of local dates (Europe/Paris), inclusive: from 00:00 of `startsOn` to 24:00 of `endsOn`; up to 100 items, one per service, each with its sale price in whole cents. Checks: `startsOn` today or later, `startsOn` ≤ `endsOn`; each service exists and is not archived; 0 < `salePriceCents` < its regular price. Invalid items are reported together (`400 VALIDATION_FAILED`, `errors[].field` = `[\"items\", index, \"serviceId\" | \"salePriceCents\"]`). A service that already has a sale overlapping the period: `409 SALE_OVERLAP` with `saleConflicts`. Nothing is written unless every item is valid. Bookings created from then on for a visit in the period get the sale price; existing bookings keep theirs. Requires `Idempotency-Key`: a repeat with the same body returns the sales it created that still exist (`200`, `Idempotent-Replayed: true`); the same key with another body is `422 IDEMPOTENCY_KEY_REUSED`. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -5686,8 +5686,8 @@
         "tags": [
           "Admin: seasonal sales"
         ],
-        "summary": "Change the price and/or the dates of a sale",
-        "description": "Any of `salePriceCents`, `startsOn`, `endsOn`; the others keep their values (dates not given keep the current bounds exactly). The result is checked like a new sale (`400`: dates, price below the regular price, service not archived; `409 SALE_OVERLAP` with another sale of the service). Changing a date clears `endedEarlyAt`. The price of the visits in the old and the new period follows at once. Repeating a request changes nothing (`changed: false`). Verified administrator only.",
+        "summary": "Change the price and/or the dates of a sale that has not started",
+        "description": "Only a scheduled sale (its start still to come); a sale that has started cannot be changed, only ended (`409 SALE_ALREADY_STARTED`, then `POST …/end`). Any of `salePriceCents`, `startsOn`, `endsOn`; the others keep their values. The result is checked like a new sale (`400`: `startsOn` today or later, `startsOn` ≤ `endsOn`, price below the regular price, service not archived; `409 SALE_OVERLAP` with another sale of the service). Existing bookings keep their price. Repeating a request changes nothing (`changed: false`). Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -5880,13 +5880,20 @@
             }
           },
           "409": {
-            "description": "Another sale of the service in the period",
+            "description": "Already started, or another sale of the service in the period",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 },
                 "examples": {
+                  "SALE_ALREADY_STARTED": {
+                    "value": {
+                      "message": "This sale has already started: it can only be ended",
+                      "code": "SALE_ALREADY_STARTED",
+                      "saleStatus": "active"
+                    }
+                  },
                   "SALE_OVERLAP": {
                     "value": {
                       "message": "A service already has a sale in this period",
@@ -5939,7 +5946,7 @@
           "Admin: seasonal sales"
         ],
         "summary": "Delete a sale that has not started",
-        "description": "Only a scheduled sale (its start still to come); a started one is `409 SALE_ALREADY_STARTED` (end it instead). Visits in its period get the regular price again. Verified administrator only.",
+        "description": "Only a scheduled sale (its start still to come); a started one is `409 SALE_ALREADY_STARTED` (end it instead). Bookings already made keep their price. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -6067,7 +6074,7 @@
                 "examples": {
                   "SALE_ALREADY_STARTED": {
                     "value": {
-                      "message": "Only a sale that has not started can be deleted; end it instead",
+                      "message": "This sale has already started: it can only be ended",
                       "code": "SALE_ALREADY_STARTED",
                       "saleStatus": "active"
                     }
@@ -6119,8 +6126,8 @@
         "tags": [
           "Admin: seasonal sales"
         ],
-        "summary": "End a running sale now",
-        "description": "Only an active sale: `endsAt` and `endedEarlyAt` become now; visits from now on get the regular price, visits before keep the sale price. A sale that has not started or is over: `409 SALE_NOT_ACTIVE` (delete a scheduled one instead). No body. Verified administrator only.",
+        "summary": "End (cancel) a running sale now",
+        "description": "Only an active sale: `endsAt` and `endedEarlyAt` become now; bookings created from now on get the regular price, bookings already made keep their price. The confirmation step is the frontend's. A sale that has not started or is over: `409 SALE_NOT_ACTIVE` (delete a scheduled one instead). No body. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -9880,7 +9887,7 @@
             }
           },
           "saleStatus": {
-            "description": "SALE_NOT_ACTIVE, SALE_ALREADY_STARTED: the sale's current status",
+            "description": "SALE_NOT_ACTIVE, SALE_ALREADY_STARTED (change or delete of a sale that has started): the sale's current status",
             "type": "string",
             "enum": [
               "scheduled",
@@ -10168,7 +10175,7 @@
               ],
               "additionalProperties": false
             },
-            "description": "Active and upcoming seasonal sales (\"Offre de saison\") overlapping the booking horizon, by start. A visit whose start lies in [startsAt, endsAt) costs salePriceCents; use it to show the price of the chosen day"
+            "description": "Active and upcoming seasonal sales (\"Offre de saison\") overlapping the booking horizon, by start. A booking created now for a visit whose start lies in [startsAt, endsAt) gets salePriceCents; use it to show the price of the chosen day"
           }
         },
         "required": [
@@ -11047,12 +11054,12 @@
               "priceCents": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "What the visit costs: the seasonal sale price when a sale of the service covers startsAt, otherwise regularPriceCents. Decided when read: rescheduling, or a change, early end or deletion of the sale changes it. Paid on site"
+                "description": "What the visit costs, fixed when the booking was created: the seasonal sale price if a sale covered startsAt then, otherwise the regular price. Rescheduling and later changes of sales never change it. Paid on site"
               },
               "regularPriceCents": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Regular price when the booking was created (snapshot)"
+                "description": "Regular price when the booking was created; show it crossed out when salePriceCents is set"
               },
               "salePriceCents": {
                 "anyOf": [
@@ -11065,7 +11072,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "The sale price applied to this visit; null when no sale covers its start"
+                "description": "The sale price applied when the booking was created (= priceCents); null when none"
               },
               "currency": {
                 "type": "string"
@@ -11081,7 +11088,7 @@
               "currency"
             ],
             "additionalProperties": false,
-            "description": "Name, duration and regular price are a snapshot taken when the booking was created (catalogue changes do not alter them); priceCents follows the seasonal sales"
+            "description": "Snapshot taken when the booking was created; never changed afterwards (rescheduling, changes of sales or of the catalogue)"
           },
           "payment": {
             "type": "string",
@@ -11422,12 +11429,12 @@
               "priceCents": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "What the visit costs: the seasonal sale price when a sale of the service covers startsAt, otherwise regularPriceCents. Decided when read: rescheduling, or a change, early end or deletion of the sale changes it. Paid on site"
+                "description": "What the visit costs, fixed when the booking was created: the seasonal sale price if a sale covered startsAt then, otherwise the regular price. Rescheduling and later changes of sales never change it. Paid on site"
               },
               "regularPriceCents": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Regular price when the booking was created (snapshot)"
+                "description": "Regular price when the booking was created; show it crossed out when salePriceCents is set"
               },
               "salePriceCents": {
                 "anyOf": [
@@ -11440,7 +11447,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "The sale price applied to this visit; null when no sale covers its start"
+                "description": "The sale price applied when the booking was created (= priceCents); null when none"
               },
               "currency": {
                 "type": "string"
@@ -11456,7 +11463,7 @@
               "currency"
             ],
             "additionalProperties": false,
-            "description": "Name, duration and regular price are a snapshot taken when the booking was created (catalogue changes do not alter them); priceCents follows the seasonal sales"
+            "description": "Snapshot taken when the booking was created; never changed afterwards (rescheduling, changes of sales or of the catalogue)"
           },
           "payment": {
             "type": "string",
@@ -12225,7 +12232,7 @@
           "startsOn": {
             "type": "string",
             "format": "date",
-            "description": "First date (Europe/Paris), inclusive: from 00:00",
+            "description": "First date (Europe/Paris), inclusive: from 00:00; today or later when set",
             "examples": [
               "2027-03-02"
             ]

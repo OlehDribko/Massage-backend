@@ -4,7 +4,7 @@ import { idempotencyKeyReused } from "../../shared/http/idempotency-key.js";
 import { bookingReadiness, canCancelAppointment, canRescheduleAppointment } from "../access/policies.js";
 import { serviceNotFound } from "../catalog/catalog.service.js";
 import { accountDeleted } from "../profiles/deleted-identity.js";
-import { visitPrice, type SalePeriod } from "../catalog/pricing.js";
+import { bookingPriceAt } from "../catalog/pricing.js";
 import { loadSales } from "../catalog/service-sale.service.js";
 import { checkStart, loadWorkingTime, type UnavailableReason } from "../schedule/availability.js";
 import type { WorkingTime } from "../schedule/working-time.js";
@@ -68,9 +68,6 @@ export const createBookingService = ({
 
   const occupiedUntil = (endsAt: Date): Date => new Date(endsAt.getTime() + minutesToMs(rules.breakMinutes));
 
-  /** Price of the booking's visit now (the sale covering its start, if any). */
-  const visitPriceIn = async (db: Tx, booking: Booking): Promise<number> =>
-    visitPrice(booking, await loadSales(db, { serviceIds: [booking.serviceId], from: booking.startsAt, to: new Date(booking.startsAt.getTime() + 1) })).priceCents;
 
   /** The overlap constraint fired: only possible if a writer bypassed the lock. */
   const mapOverlap = (error: unknown): never => {
@@ -141,6 +138,15 @@ export const createBookingService = ({
       }
 
       const endsAt = new Date(request.startsAt.getTime() + minutesToMs(service.durationMinutes));
+      // Price fixed now, under the calendar lock and in this transaction, never
+      // from the request: the sale existing now that covers the visit's start,
+      // otherwise the regular price. Stored in the booking; rescheduling and
+      // later changes of sales or of the catalogue do not touch it.
+      const price = bookingPriceAt(
+        service,
+        await loadSales(tx, { serviceIds: [service.id], from: request.startsAt, to: new Date(request.startsAt.getTime() + 1) }),
+        request.startsAt,
+      );
       const created = await tx.booking
         .create({
           data: {
@@ -148,11 +154,9 @@ export const createBookingService = ({
             serviceId: service.id,
             serviceName: service.name,
             durationMinutes: service.durationMinutes,
-            // The regular price as of now (snapshot, like name and duration),
-            // never from the request. What the visit costs also depends on
-            // the seasonal sale covering its start (catalog/pricing.ts), read
-            // when shown: rescheduling or a change of the sale changes it.
-            priceCents: service.priceCents,
+            priceCents: price.priceCents,
+            regularPriceCents: price.regularPriceCents,
+            salePriceCents: price.salePriceCents,
             currency: service.currency,
             startsAt: request.startsAt,
             endsAt,
@@ -175,7 +179,6 @@ export const createBookingService = ({
         type: "booking.created",
         dedupeKey: `booking.created:${created.id}`,
         booking: created,
-        priceCents: await visitPriceIn(tx, created),
         client: profile,
         actor: profile,
         timeZone: rules.timeZone,
@@ -245,7 +248,6 @@ export const createBookingService = ({
         type: "booking.rescheduled",
         dedupeKey: `booking.rescheduled:${change.id}`,
         booking: updated,
-        priceCents: await visitPriceIn(tx, updated),
         client: updated.client,
         actor: client,
         timeZone: rules.timeZone,
@@ -287,7 +289,6 @@ export const createBookingService = ({
       type: "booking.cancelled",
       dedupeKey: `booking.cancelled:${booking.id}`,
       booking: updated,
-      priceCents: await visitPriceIn(tx, updated),
       client: updated.client,
       actor,
       timeZone: rules.timeZone,
@@ -360,18 +361,5 @@ export const createBookingService = ({
     return loadWorkingTime(prisma, { ...rescheduleRange(now(), confirmed, rules), timeZone: rules.timeZone });
   };
 
-  /** Sales covering the starts of `list` (one query), for the visit prices in views. */
-  const salesFor = async (list: BookingWithClient[]): Promise<SalePeriod[]> => {
-    if (list.length === 0) {
-      return [];
-    }
-    const starts = list.map((booking) => booking.startsAt.getTime());
-    return loadSales(prisma, {
-      serviceIds: [...new Set(list.map((booking) => booking.serviceId))],
-      from: new Date(Math.min(...starts)),
-      to: new Date(Math.max(...starts) + 1),
-    });
-  };
-
-  return { create, reschedule, cancelOwn, cancelByAdmin, listOwn, getOwn, listForRange, getAny, workingTimeFor, salesFor };
+  return { create, reschedule, cancelOwn, cancelByAdmin, listOwn, getOwn, listForRange, getAny, workingTimeFor };
 };
