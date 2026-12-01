@@ -13,8 +13,8 @@ export const serviceIdFrom = (req: Request): string => {
 
 /**
  * Public: GET /api/services, GET /api/services/:serviceId. No token needed;
- * only bookable services. There are no admin catalogue routes: the catalogue
- * is changed by data migrations.
+ * only bookable services. Services themselves are changed by data
+ * migrations; their seasonal sales by /api/admin/service-sales.
  */
 export const createPublicCatalogRouter = (catalog: CatalogService, now: () => Date): Router => {
   const router = Router();
@@ -29,11 +29,14 @@ export const createPublicCatalogRouter = (catalog: CatalogService, now: () => Da
   router.get("/", async (_req, res) => {
     const services = await catalog.listBookable();
     const at = now();
-    res.status(200).json({ services: services.map((service) => toPublicServiceView(service, at)) });
+    const sales = await catalog.salesInHorizon(services.map((service) => service.id), at);
+    res.status(200).json({ services: services.map((service) => toPublicServiceView(service, sales, at)) });
   });
 
   router.get("/:serviceId", async (req, res) => {
-    res.status(200).json({ service: toPublicServiceView(await catalog.getBookable(serviceIdFrom(req)), now()) });
+    const service = await catalog.getBookable(serviceIdFrom(req));
+    const at = now();
+    res.status(200).json({ service: toPublicServiceView(service, await catalog.salesInHorizon([service.id], at), at) });
   });
 
   return router;

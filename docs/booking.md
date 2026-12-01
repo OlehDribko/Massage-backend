@@ -68,7 +68,10 @@
 
 | Таблиця | Призначення | Ключові обмеження БД |
 |---|---|---|
-| `Service` | Послуга фіксованого каталогу: назва, `durationMinutes`, `priceCents` (звичайна ціна, цілі євроценти), `salePriceCents` + `saleEndsAt` (необов'язкова акція), `currency = 'EUR'`, `archivedAt` (доступність), тексти для клієнта: `description` (опис) і `features` (особливості, список) | 5–480 хв; ціна 0–10 000 000 центів; назва 1–120 символів; опис `NULL` або 1–2000 символів; особливостей ≤ 10, без порожніх; акція — обидва поля разом, `0 ≤ salePriceCents < priceCents` |
+| `Booking` (ціна, з 2026-12-01) | `priceCents` — ціна візиту, зафіксована під час запису; `regularPriceCents`, `salePriceCents` — звичайна й застосована акційна (`NULL` для записів до акцій) | `salePriceCents` `NULL` або `= priceCents < regularPriceCents` |
+| `Service` | Послуга фіксованого каталогу: назва, `durationMinutes`, `priceCents` (звичайна ціна, цілі євроценти), `salePriceCents` + `saleEndsAt` (стара акція, **застаріло з 2026-12-01**: не читається, лишено для старших версій API), `currency = 'EUR'`, `archivedAt` (доступність), тексти для клієнта: `description` (опис) і `features` (особливості, список) | 5–480 хв; ціна 0–10 000 000 центів; назва 1–120 символів; опис `NULL` або 1–2000 символів; особливостей ≤ 10, без порожніх; акція — обидва поля разом, `0 ≤ salePriceCents < priceCents` |
+| `ServiceSale` | Сезонна акція: `serviceId`, `salePriceCents`, період `[startsAt, endsAt)` (з місцевих дат, 00:00 першої — 24:00 останньої), `endedEarlyAt`, `createdByProfileId` / `updatedByProfileId` (адмін; `NULL` лише для акції, перенесеної міграцією), `createdAt` / `updatedAt` | `salePriceCents > 0`; `endsAt > startsAt`; `endedEarlyAt` — `NULL` або `= endsAt`. Ціна нижча за звичайну, початок не в минулому й неперетин періодів однієї послуги — перевірка API в транзакції під блокуванням рядка послуги (розділ «Ціни й сезонні акції») |
+| `ServiceSaleRequest` | `Idempotency-Key` пакетного створення акцій: адмін, ключ, відбиток тіла, `saleIds` | ключ — `(adminProfileId, idempotencyKey)` |
 | `WeeklyScheduleInterval` | Тижневий інтервал: `weekday` (ISO, 1 = пн … 7 = нд), `startMinute`–`endMinute` від місцевої півночі | `0 ≤ start < end ≤ 1440` |
 | `ScheduleException` + `ScheduleExceptionInterval` | Дата з власними інтервалами; без інтервалів — вихідний | те саме |
 | `Booking` | Запис зі **знімком послуги** (назва, тривалість, погоджена ціна — з урахуванням акції, активної в момент створення, — валюта) і **знімком контактів клієнта** (`clientName`, `clientEmail`, `clientPhoneE164`, розділ «Знімок контактів клієнта»), `startsAt`, `endsAt`, `blockedUntil = endsAt + 15 хв` (перерва), статус `confirmed`/`cancelled`, дані скасування, ключ ідемпотентності | `endsAt = startsAt + тривалість зі знімка`; `blockedUntil = endsAt + 15 хв` (`Booking_break_after_end`); узгоджені поля скасування; **`Booking_no_overlap`**: `EXCLUDE USING gist (tstzrange(startsAt, blockedUntil) WITH &&) WHERE status = 'confirmed'` |
@@ -129,13 +132,16 @@ Frontend при мережевому збої повторює `POST /api/bookin
   { "id": "5d0c…", "name": "Massage 60",
     "description": "Un massage …", "features": ["Première particularité.", "Seconde particularité."],
     "durationMinutes": 60, "priceCents": 8500,
-    "effectivePriceCents": 6900, "salePriceCents": 6900, "saleEndsAt": "2026-11-30T23:00:00.000Z", "currency": "EUR" },
+    "effectivePriceCents": 6900, "salePriceCents": 6900, "saleEndsAt": "2026-12-31T23:00:00.000Z", "currency": "EUR",
+    "sales": [ { "salePriceCents": 6900, "startsAt": "2026-11-30T23:00:00.000Z", "endsAt": "2026-12-31T23:00:00.000Z" },
+               { "salePriceCents": 7500, "startsAt": "2027-01-09T23:00:00.000Z", "endsAt": "2027-01-12T23:00:00.000Z" } ] },
   { "id": "7a1e…", "name": "Massage 30", "durationMinutes": 30, "priceCents": 5000,
-    "effectivePriceCents": 5000, "salePriceCents": null, "saleEndsAt": null, "currency": "EUR" }
+    "effectivePriceCents": 5000, "salePriceCents": null, "saleEndsAt": null, "currency": "EUR", "sales": [] }
 ] }
 ```
-- `priceCents` — звичайна ціна; `effectivePriceCents` — ціна нового бронювання **зараз** (серверний час запиту);
-- `salePriceCents` і `saleEndsAt` (UTC) — **лише для активної акції**, інакше обидва `null`. Frontend може показати звичайну ціну перекресленою, акційну й строк дії (`saleEndsAt` перевести в Europe/Paris; останній день акції — день перед цією датою, якщо вона припадає на 00:00). Відсоток знижки API не віддає;
+- `priceCents` — звичайна ціна; `effectivePriceCents` — ціна візиту, що починається **зараз** (серверний час запиту); поля збережено для сумісності;
+- `salePriceCents` і `saleEndsAt` (UTC) — **лише для акції, що діє зараз**, інакше обидва `null`;
+- `sales` — діючі й майбутні акції послуги в межах горизонту бронювання (до кінця дня «сьогодні + 45»), за початком: візит, чий початок у `[startsAt, endsAt)`, коштує `salePriceCents`. За ним frontend показує ціну вибраного дня («Offre de saison» — текст frontend). Відсоток знижки API не віддає;
 - відповіді каталогу мають `Cache-Control: no-store`: ціна залежить від моменту запиту.
 Лише послуги, доступні для запису. `GET /api/services/:serviceId` → `200 { "service": … }` або `404 SERVICE_NOT_FOUND` (зокрема для недоступної послуги). Тексти для клієнта (французькою, звичайний текст без розмітки) приходять разом із послугою: `description` — опис або `null`, `features` — особливості для показу списком, у заданому порядку (порожній масив, якщо їх немає). Фото й оформлення карток — на frontend, за `id` послуги.
 
@@ -168,7 +174,7 @@ Content-Type: application/json
 { "booking": {
   "id": "b7e1…", "status": "confirmed", "phase": "upcoming", "timeZone": "Europe/Paris",
   "startsAt": "2027-03-02T08:00:00.000Z", "endsAt": "2027-03-02T09:00:00.000Z",
-  "service": { "id": "5d0c…", "name": "Massage 60", "durationMinutes": 60, "priceCents": 6500, "currency": "EUR" },
+  "service": { "id": "5d0c…", "name": "Massage 60", "durationMinutes": 60, "priceCents": 6500, "regularPriceCents": 6500, "salePriceCents": null, "currency": "EUR" },
   "payment": "on_site", "cancellation": null,
   "allowedActions": { "reschedule": true, "cancel": true },
   "history": [ { "type": "created", "at": "2027-03-01T06:00:00.000Z" } ],
@@ -221,6 +227,11 @@ Content-Type: application/json
 | `GET /api/admin/schedule/blocks/:blockId` | `200 { "timeZone", "block" }` або `404 BLOCK_NOT_FOUND` |
 | `PATCH /api/admin/schedule/blocks/:blockId` `{ "title"?, "note"? (null — прибрати), "start"?, "end"? }` | `200 { "timeZone", "block", "changed" }`; `409 BLOCK_CONFLICT`; `404 BLOCK_NOT_FOUND` |
 | `DELETE /api/admin/schedule/blocks/:blockId` | `200 { "id", "deleted": true \| false }` (жорстке видалення; повтор — `deleted: false`) |
+| `GET /api/admin/services` | `200 { "timeZone", "services": [ { "id", "name", "durationMinutes", "priceCents", "currency", "sales": [ акція ] } ] }`: усі доступні варіанти послуг зі звичайною ціною й **усіма** їхніми акціями (заплановані, діючі, завершені), від найстаріших. Розділ «Ціни й сезонні акції» |
+| `POST /api/admin/service-sales` + **`Idempotency-Key`** `{ "startsOn": "2027-03-01", "endsOn": "2027-03-14", "items": [ { "serviceId", "salePriceCents": 6900 } ] }` | `201 { "timeZone", "sales": [ акція ] }`; повтор — `200` + `Idempotent-Replayed: true`; `400 VALIDATION_FAILED` з `errors[].field = ["items", i, …]`; `409 SALE_OVERLAP` + `saleConflicts`; `422 IDEMPOTENCY_KEY_REUSED`. Усе або нічого |
+| `PATCH /api/admin/service-sales/:saleId` `{ "salePriceCents"?, "startsOn"?, "endsOn"? }` | Лише акція, що ще не почалася: `200 { "timeZone", "sale", "changed" }`; `400`; `404 SALE_NOT_FOUND`; `409 SALE_OVERLAP`; почата — `409 SALE_ALREADY_STARTED` |
+| `POST /api/admin/service-sales/:saleId/end` | Скасувати діючу: `200 { "timeZone", "sale" }` (`endsAt = endedEarlyAt = now`); `409 SALE_NOT_ACTIVE` + `saleStatus`. Наявні записи зберігають ціну |
+| `DELETE /api/admin/service-sales/:saleId` | `200 { "id", "deleted": true }`; лише ще не почата; `409 SALE_ALREADY_STARTED` + `saleStatus`; `404 SALE_NOT_FOUND` |
 
 Приклад конфлікту графіка:
 ```json
@@ -248,8 +259,13 @@ Content-Type: application/json
 | 409 | `BLOCK_CONFLICT` + `conflicts` | Блок (або його перерви) зачіпає підтверджений запис чи його перерву | Спершу вирішити долю записів або змінити межі блоку |
 | 404 | `BLOCK_NOT_FOUND` | Немає такого блоку (зокрема вже видалений) | Оновити календар |
 | 410 | `BLOCK_DELETED` | Повтор `POST` блоку, створеного цим ключем і вже видаленого | Не повторювати; для нового блоку — новий ключ |
+| 409 | `SALE_OVERLAP` + `saleConflicts` | У послуги вже є акція, що перетинає період (`itemIndex` — рядок пакета, `null` для `PATCH`; `sale` — id, ціна, дати наявної) | «Акція вже діє, спочатку скасуйте попередню» |
+| 409 | `SALE_NOT_ACTIVE` + `saleStatus` | Дострокове завершення акції, яка ще не почалася або вже скінчилася | Не почату — видалити |
+| 409 | `SALE_ALREADY_STARTED` + `saleStatus` | Зміна чи видалення акції, що вже почалася | Запропонувати скасувати (`POST …/end`) |
+| 404 | `SALE_NOT_FOUND` | Немає такої акції | Оновити список |
 | 422 | `IDEMPOTENCY_KEY_REUSED` | Ключ уже використано для іншого запиту | Новий ключ для нового наміру |
 | 503 | `CALENDAR_BUSY` + `Retry-After` | Замок календаря чи з'єднання з БД не отримано за 5 с; нічого не записано | Повторити (для створення — з тим самим ключем) |
+| 503 | `SALE_BUSY` + `Retry-After` | Блокування рядка послуги чи з'єднання з БД не отримано за 5 с (запис акції); нічого не записано | Повторити (для створення — з тим самим ключем) |
 
 ## 7. Події для майбутніх листів (transactional outbox)
 
@@ -272,7 +288,7 @@ Content-Type: application/json
 
 ## Каталог послуг (погоджено 2026-11-01)
 
-Каталог — **фіксований перелік** у БД: `id`, назва, тривалість (хв), ціна (євроценти, лише EUR) і доступність для запису (`archivedAt IS NULL`) і тексти для клієнта (`description`, `features`). Адмінських маршрутів каталогу немає. Галерея, завантаження зображень і провайдер зображень не реалізуються: фото зберігає frontend.
+Каталог — **фіксований перелік** у БД: `id`, назва, тривалість (хв), ціна (євроценти, лише EUR) і доступність для запису (`archivedAt IS NULL`) і тексти для клієнта (`description`, `features`). Самі послуги змінюють лише міграції даних; адмін керує тільки сезонними акціями (розділ «Ціни й сезонні акції»). Галерея, завантаження зображень і провайдер зображень не реалізуються: фото зберігає frontend.
 
 **Як змінювати.** Кожна зміна — **нова міграція даних** через PR і звичайний `Staging deploy` з `run_migrations=true`. Шаблон — `services/booking/prisma/templates/catalog-data-migration.sql`:
 - копія в `services/booking/prisma/migrations/<timestamp>_catalog_<зміна>/migration.sql`; застосовану міграцію не редагують;
@@ -286,18 +302,33 @@ Content-Type: application/json
 | Зробити недоступною | `"archivedAt" = now()` | Лишаються чинними; нові записи — `409 SERVICE_NOT_BOOKABLE` |
 | Повернути | `"archivedAt" = NULL` | — |
 | Видалити | Лише послугу без жодного запису; інакше БД відмовить (`ON DELETE RESTRICT`) | — |
-| Встановити чи змінити акцію | `"salePriceCents"` і `"saleEndsAt"` разом (див. «Акційна ціна») | Зберігають погоджену ціну |
-| Завершити чи прибрати акцію | `"salePriceCents" = NULL, "saleEndsAt" = NULL`; прострочену акцію прибирати не обов'язково | Зберігають погоджену ціну |
+| Акція | **Не міграцією**: адмін-API `/api/admin/service-sales` (розділ «Ціни й сезонні акції»). Старі колонки `salePriceCents` / `saleEndsAt` застарілі й не читаються | — |
 
-### Акційна ціна (погоджено 2026-11-01)
+### Ціни й сезонні акції (рішення власника 2026-12-01)
 
-- **Поля:** `salePriceCents` (цілі євроценти) і `saleEndsAt` (момент завершення, UTC). Перевірки БД: обидва задані або обидва `NULL` (`Service_sale_complete`); `0 ≤ salePriceCents < priceCents` (`Service_sale_price_range`; діє й тоді, коли пізніша міграція знижує `priceCents`). Наявним послугам акцій не встановлено.
-- **Активна**, коли обидва поля задані й серверний час **строго менший** за `saleEndsAt`. Рівно в момент завершення — звичайна ціна. Активність визначається під час кожного запиту: cron, опитування, таймерів і автоматичного очищення немає.
-- **Ціну бронювання визначає сервер** у транзакції створення, після отримання блокування календаря, за моментом **створення** бронювання, а не датою сеансу: під час акції можна забронювати сеанс після її завершення за акційною ціною. Ціна з запиту не приймається (невідомі поля — `400`).
-- **Погоджена ціна** зберігається в бронюванні (`priceCents` знімка): перенесення, зміна чи завершення акції й інші зміни каталогу її не змінюють. Повтор із тим самим `Idempotency-Key` повертає початкове бронювання з початковою ціною навіть після завершення акції. Події й листи беруть ціну зі знімка бронювання, а не з каталогу.
-- **Дати.** Людські дати — за Europe/Paris з літнім і зимовим часом; у міграції перетворює PostgreSQL: `TIMESTAMP '2026-12-01 00:00' AT TIME ZONE 'Europe/Paris'`. «До 30 листопада включно» означає завершення 1 грудня о 00:00 за Парижем (`2026-11-30T23:00:00Z`); улітку зсув +2 год (`TIMESTAMP '2027-07-01 00:00' …` → `2027-06-30T22:00:00Z`).
-- **Як встановити** — міграцією даних за шаблоном (явні `BEGIN … COMMIT`, блокування календаря), приклад — у `prisma/templates/catalog-data-migration.sql`.
-- **Сумісність:** міграція `20261102120000_service_sale_price` лише додає дві колонки й обмеження; попередня версія API їх не читає й не пише.
+Замінює «Акційну ціну» від 2026-11-01 (одна акція в полях `Service`).
+
+- **Акція** — нижча ціна **одного варіанту** послуги (один запис `Service`, напр. «Tuina 60 min») на період. Перелік послуг не змінюється. Назви акції немає: на сайті — «Offre de saison» (текст frontend).
+- **Період** — місцеві дати Europe/Paris, включно: з 00:00 дня початку до 24:00 дня кінця (`[startsAt, endsAt)`; переходи на літній і зимовий час через `zoned-time`: 28 березня 2027 триває 23 год, 31 жовтня — 25 год). Початок — **сьогодні або пізніше**; планувати наперед можна.
+- **Одна акція на варіант у будь-який момент.** Нова, що перетинається з наявною, — `409 SALE_OVERLAP` з даними наявної (id, ціна, дати): frontend показує «Акція вже діє, спочатку скасуйте попередню». Перевіряється в транзакції запису: спершу блокуються рядки послуг (`SELECT … FOR UPDATE` у порядку id, тож два адміни не заблокують одне одного), потім пошук перетинів і запис. Exclusion constraint з `tstzrange` для пари (послуга, період) потребував би розширення `btree_gist`, яке роль міграцій створити не може.
+- **Ціна фіксується в момент запису.** Під час створення запису (у транзакції календаря): якщо **на цей момент** існує акція послуги, що покриває дату візиту (`startsAt`), запис отримує акційну ціну, інакше звичайну. Рахує `bookingPriceAt` у `src/modules/catalog/pricing.ts`. Ціна зберігається в записі як знімок:
+  - `Booking.priceCents` — ціна візиту (як і до акцій);
+  - `Booking.regularPriceCents` — звичайна ціна на момент запису; `Booking.salePriceCents` — застосована акційна ціна (`= priceCents`) або `NULL`. Перевірки БД: `salePriceCents` — `NULL` або `= priceCents` і `< regularPriceCents`; без акції `regularPriceCents` — `NULL` або `= priceCents`;
+  - перегляд запису (клієнт і адмін): `service.priceCents`, `service.regularPriceCents` (перекреслена, якщо є акція), `service.salePriceCents`;
+  - листи беруть ціну з запису.
+- **Пізніші зміни акцій записів не чіпають.** Створення, зміна, дострокове завершення чи видалення акції вже зроблених записів не змінюють. Приклади:
+  - акцію 1–15 грудня створили 1 грудня; запис, зроблений 28 листопада на 10 грудня, коштує звичайну ціну;
+  - запис, зроблений 2 грудня на 10 грудня за акційною ціною, лишається за акційною, навіть якщо акцію скасували 5 грудня.
+- **Перенесення** зберігає ціну запису (і в акцію, і з акції).
+- **Акційна ціна, вже не нижча за звичайну** (міграція даних знизила звичайну ціну після створення акції), під час запису не застосовується: діє звичайна.
+- **Подарунковий сертифікат.** Заявка має довільну суму (`amountCents`), не прив'язану до послуги: backend її не рахує. Якщо frontend підставляє ціну послуги, `effectivePriceCents` каталогу — це ціна **зараз** (акційна, якщо акція діє зараз), як і раніше.
+- **Керування акціями** (адмін-API, розділ 6):
+  - **створити** — пакетом: одні дати, кілька варіантів; усе або нічого, помилки рядків разом (`errors[].field = ["items", i, "serviceId" | "salePriceCents"]`); `Idempotency-Key`;
+  - перевірки створення й зміни: `startsOn` — сьогодні (Париж) або пізніше (інакше `400`, поле `startsOn`); `startsOn ≤ endsOn`; ціна — ціле число центів, `0 < salePriceCents <` звичайна ціна; послуга існує й не архівна; немає перетину з іншою акцією послуги;
+  - **акція, що ще не почалася**, — можна змінити (`PATCH`: ціна й/або дати; дати, яких не передано, лишаються) або видалити (`DELETE`);
+  - **акція, що вже почалася**, — змінити чи видалити не можна (`409 SALE_ALREADY_STARTED`), лише **скасувати** (`POST /:id/end`: `endsAt = endedEarlyAt = now`). Крок підтвердження скасування робить frontend.
+- **Статус акції** (`status` у перегляді адміна) — за серверним часом: `scheduled` (до початку), `active`, `finished` (від `endsAt`).
+- **Міграція `20261201120000_service_sales`:** нові таблиці `ServiceSale`, `ServiceSaleRequest`; у `Booking` — дві nullable колонки `regularPriceCents`, `salePriceCents` з перевірками. **Записи, зроблені до цього релізу, не змінюються**: їхній `priceCents` лишається, нові колонки — `NULL` (показуються як звичайна ціна без акції). Стара акція з `Service.salePriceCents` / `saleEndsAt` переноситься, якщо вона ще діє (`saleEndsAt > now()`) і ціна > 0: `startsAt` = момент міграції, `endsAt` = `saleEndsAt`, автор — `NULL`. Прострочені й з ціною 0 — не переносяться. Старі колонки `Service` лишаються як є (застарілі, не читаються): старша версія API під час розгортання чи після відкату працює з ними (її записи матимуть нові колонки `NULL`). Видалити — окремою пізнішою міграцією.
 
 Обмеження БД: назва 1–120 символів, тривалість 5–480 хв, ціна 0–10 000 000 євроцентів, валюта `EUR`. Тексти: `description` — `NULL` або 1–2000 символів (`Service_description_length`); `features` — масив до 10 непорожніх рядків (`Service_features_valid`), за замовчуванням порожній. Послуга без текстів валідна.
 

@@ -4,7 +4,8 @@ import { idempotencyKeyReused } from "../../shared/http/idempotency-key.js";
 import { bookingReadiness, canCancelAppointment, canRescheduleAppointment } from "../access/policies.js";
 import { serviceNotFound } from "../catalog/catalog.service.js";
 import { accountDeleted } from "../profiles/deleted-identity.js";
-import { pricingAt } from "../catalog/pricing.js";
+import { bookingPriceAt } from "../catalog/pricing.js";
+import { loadSales } from "../catalog/service-sale.service.js";
 import { checkStart, loadWorkingTime, type UnavailableReason } from "../schedule/availability.js";
 import type { WorkingTime } from "../schedule/working-time.js";
 import type { BookingRules } from "../schedule/booking-rules.js";
@@ -66,6 +67,7 @@ export const createBookingService = ({
   };
 
   const occupiedUntil = (endsAt: Date): Date => new Date(endsAt.getTime() + minutesToMs(rules.breakMinutes));
+
 
   /** The overlap constraint fired: only possible if a writer bypassed the lock. */
   const mapOverlap = (error: unknown): never => {
@@ -136,11 +138,15 @@ export const createBookingService = ({
       }
 
       const endsAt = new Date(request.startsAt.getTime() + minutesToMs(service.durationMinutes));
-      // Price agreed now, under the calendar lock and in this transaction: the
-      // sale (if any) is decided by the moment of booking, not by the session
-      // date, and never by the request. Rescheduling keeps it; later changes
-      // of the catalogue or the end of a sale do not touch it.
-      const { effectivePriceCents } = pricingAt(service, current);
+      // Price fixed now, under the calendar lock and in this transaction, never
+      // from the request: the sale existing now that covers the visit's start,
+      // otherwise the regular price. Stored in the booking; rescheduling and
+      // later changes of sales or of the catalogue do not touch it.
+      const price = bookingPriceAt(
+        service,
+        await loadSales(tx, { serviceIds: [service.id], from: request.startsAt, to: new Date(request.startsAt.getTime() + 1) }),
+        request.startsAt,
+      );
       const created = await tx.booking
         .create({
           data: {
@@ -148,7 +154,9 @@ export const createBookingService = ({
             serviceId: service.id,
             serviceName: service.name,
             durationMinutes: service.durationMinutes,
-            priceCents: effectivePriceCents,
+            priceCents: price.priceCents,
+            regularPriceCents: price.regularPriceCents,
+            salePriceCents: price.salePriceCents,
             currency: service.currency,
             startsAt: request.startsAt,
             endsAt,

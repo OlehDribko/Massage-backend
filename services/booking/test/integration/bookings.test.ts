@@ -96,11 +96,11 @@ describe("access: guests, clients and admins", () => {
     // Only what the frontend needs; a service without texts has description null and no features.
     expect(list.body).toEqual({
       services: [
-        { id: serviceId, name: "Massage 60", description: null, features: [], durationMinutes: 60, priceCents: 6500, effectivePriceCents: 6500, salePriceCents: null, saleEndsAt: null, currency: "EUR" },
+        { id: serviceId, name: "Massage 60", description: null, features: [], durationMinutes: 60, priceCents: 6500, effectivePriceCents: 6500, salePriceCents: null, saleEndsAt: null, currency: "EUR", sales: [] },
       ],
     });
     expect((await request(stack.app).get(`/api/services/${serviceId}`)).body).toEqual({
-      service: { id: serviceId, name: "Massage 60", description: null, features: [], durationMinutes: 60, priceCents: 6500, effectivePriceCents: 6500, salePriceCents: null, saleEndsAt: null, currency: "EUR" },
+      service: { id: serviceId, name: "Massage 60", description: null, features: [], durationMinutes: 60, priceCents: 6500, effectivePriceCents: 6500, salePriceCents: null, saleEndsAt: null, currency: "EUR", sales: [] },
     });
     expect((await availability(serviceId, "2027-03-02")).status).toBe(200);
 
@@ -148,10 +148,10 @@ describe("access: guests, clients and admins", () => {
 });
 
 describe("catalogue", () => {
-  it("there are no admin catalogue routes: services are not created, changed or deleted through the API", async () => {
+  it("services are not created, changed or deleted through the API (the admin only reads them with their sales)", async () => {
     const serviceId = await createService();
+    expect((await request(stack.app).get("/api/admin/services").set(asAdmin())).status).toBe(200);
     for (const [method, path] of [
-      ["get", "/api/admin/services"],
       ["post", "/api/admin/services"],
       ["get", `/api/admin/services/${serviceId}`],
       ["patch", `/api/admin/services/${serviceId}`],
@@ -162,7 +162,7 @@ describe("catalogue", () => {
     }
     expect((await request(stack.app).get("/api/services")).body).toEqual({
       services: [
-        { id: serviceId, name: "Massage 60", description: null, features: [], durationMinutes: 60, priceCents: 6500, effectivePriceCents: 6500, salePriceCents: null, saleEndsAt: null, currency: "EUR" },
+        { id: serviceId, name: "Massage 60", description: null, features: [], durationMinutes: 60, priceCents: 6500, effectivePriceCents: 6500, salePriceCents: null, saleEndsAt: null, currency: "EUR", sales: [] },
       ],
     });
   });
@@ -233,7 +233,7 @@ describe("catalogue", () => {
   });
 });
 
-describe("sale price", () => {
+describe("prices (old sale columns, snapshot of the regular price)", () => {
   // "Until 1 March 2027 inclusive" = ends 2 March 2027 00:00 Paris (CET, UTC+1).
   const SALE_END = "2027-03-01T23:00:00.000Z";
   const at = (iso: string, deltaMs = 0) => new Date(Date.parse(iso) + deltaMs).toISOString();
@@ -257,64 +257,45 @@ describe("sale price", () => {
     return z.array(z.object({ price: z.number() })).parse(rows).map((row) => row.price);
   };
 
-  it("the public catalogue shows the sale while active: regular, effective, sale price and end; exactly at the end the regular price", async () => {
-    const id = await serviceOnSale();
-    stack.setNow(at(SALE_END, -1));
-    const during = await request(stack.app).get(`/api/services/${id}`).expect(200);
-    expect(during.headers["cache-control"]).toBe("no-store");
-    expect(during.body).toEqual({
-      service: { id, name: "Massage 60", description: null, features: [], durationMinutes: 60, priceCents: 8500, effectivePriceCents: 6900, salePriceCents: 6900, saleEndsAt: SALE_END, currency: "EUR" },
-    });
-    expect((await request(stack.app).get("/api/services")).body).toMatchObject({ services: [{ id, effectivePriceCents: 6900, saleEndsAt: SALE_END }] });
-
-    stack.setNow(SALE_END);
-    for (const response of [await request(stack.app).get(`/api/services/${id}`), await request(stack.app).get("/api/services")]) {
-      expect(response.headers["cache-control"]).toBe("no-store");
-      expect(JSON.stringify(response.body)).toContain('"effectivePriceCents":8500,"salePriceCents":null,"saleEndsAt":null');
-    }
-  });
-
-  it("a session after the sale, booked during it, costs the sale price; it stays through the end of the sale, catalogue changes, rescheduling and an idempotent repeat", async () => {
+  it("the old Service sale columns are no longer read: the catalogue and bookings ignore them (sales: service-sales.test.ts)", async () => {
     const id = await serviceOnSale();
     await setWeekly();
     stack.setNow(at(SALE_END, -60_000));
-    const created = await book(users.clientA, id, paris("2027-03-03", "09:00"), "sale-key-0001"); // after the sale ends
+    const during = await request(stack.app).get(`/api/services/${id}`).expect(200);
+    expect(during.headers["cache-control"]).toBe("no-store");
+    expect(during.body).toEqual({
+      service: { id, name: "Massage 60", description: null, features: [], durationMinutes: 60, priceCents: 8500, effectivePriceCents: 8500, salePriceCents: null, saleEndsAt: null, currency: "EUR", sales: [] },
+    });
+    const created = await book(users.clientA, id, paris("2027-03-02", "11:00"));
+    expect(created.body).toMatchObject({ booking: { service: { priceCents: 8500, regularPriceCents: 8500, salePriceCents: null } } });
+  });
+
+  it("the regular price is a snapshot of the booking: catalogue changes, rescheduling and an idempotent repeat keep it", async () => {
+    const id = await createService({ name: "Massage 60", durationMinutes: 60, priceCents: 8500 });
+    await setWeekly();
+    const created = await book(users.clientA, id, paris("2027-03-03", "09:00"), "price-key-0001");
     expect(created.status).toBe(201);
-    expect(created.body).toMatchObject({ booking: { service: { priceCents: 6900, currency: "EUR" } } });
+    expect(created.body).toMatchObject({ booking: { service: { priceCents: 8500, regularPriceCents: 8500, salePriceCents: null, currency: "EUR" } } });
     const bookingId = bookingIdOf(created);
 
-    // The sale ends, then the catalogue changes (new regular price, no sale).
-    stack.setNow(at(SALE_END, 3_600_000));
-    await catalogSql(`UPDATE "Service" SET "priceCents" = 9900, "salePriceCents" = NULL, "saleEndsAt" = NULL, "updatedAt" = now() WHERE id = '${id}'`);
-
-    const replay = await book(users.clientA, id, paris("2027-03-03", "09:00"), "sale-key-0001");
+    await catalogSql(`UPDATE "Service" SET "priceCents" = 9900, "updatedAt" = now() WHERE id = '${id}'`);
+    const replay = await book(users.clientA, id, paris("2027-03-03", "09:00"), "price-key-0001");
     expect(replay.status).toBe(200);
     expect(replay.headers["idempotent-replayed"]).toBe("true");
-    expect(replay.body).toMatchObject({ booking: { id: bookingId, service: { priceCents: 6900 } } });
+    expect(replay.body).toMatchObject({ booking: { id: bookingId, service: { priceCents: 8500 } } });
+    expect((await reschedule(users.clientA, bookingId, paris("2027-03-04", "10:00"))).body).toMatchObject({ booking: { service: { priceCents: 8500 } } });
+    // Every event of this booking (created, rescheduled) carries the price of the visit used by the emails.
+    expect(await eventPrices(bookingId)).toEqual([8500, 8500]);
 
-    const moved = await reschedule(users.clientA, bookingId, paris("2027-03-04", "10:00"));
-    expect(moved.status).toBe(200);
-    expect(moved.body).toMatchObject({ booking: { service: { priceCents: 6900 } } });
-    expect((await request(stack.app).get(`/api/bookings/${bookingId}`).set(bearer(users.clientA))).body).toMatchObject({
-      booking: { service: { priceCents: 6900 } },
-    });
-
-    // Every event of this booking (created, rescheduled) carries the agreed price used by the emails.
-    expect(await eventPrices(bookingId)).toEqual([6900, 6900]);
-
-    // A new booking after the sale: the current regular price.
+    // A new booking: the current regular price.
     const later = await book(users.clientB, id, paris("2027-03-05", "09:00"));
-    expect(later.body).toMatchObject({ booking: { service: { priceCents: 9900 } } });
+    expect(later.body).toMatchObject({ booking: { service: { priceCents: 9900, regularPriceCents: 9900 } } });
     expect(await eventPrices(bookingIdOf(later))).toEqual([9900]);
   });
 
-  it("a booking created exactly at the end of the sale costs the regular price; the client cannot send a price", async () => {
-    const id = await serviceOnSale();
+  it("the client cannot send a price", async () => {
+    const id = await createService({ name: "Massage 60", durationMinutes: 60, priceCents: 8500 });
     await setWeekly();
-    stack.setNow(SALE_END);
-    const response = await book(users.clientA, id, paris("2027-03-03", "09:00"));
-    expect(response.body).toMatchObject({ booking: { service: { priceCents: 8500 } } });
-
     const tampered = await request(stack.app)
       .post("/api/bookings")
       .set(bearer(users.clientB))

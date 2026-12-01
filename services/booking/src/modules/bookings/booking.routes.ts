@@ -126,7 +126,8 @@ export const createAdminBookingRouter = ({
   const router = Router();
   const views = async (list: BookingWithClient[]) => {
     const statuses = await notificationStatus?.forAdmin(list.map((booking) => booking.id));
-    return list.map((booking) => toAdminBookingView(booking, now(), rules, statuses?.get(booking.id) ?? []));
+    const current = now();
+    return list.map((booking) => toAdminBookingView(booking, current, rules, statuses?.get(booking.id) ?? []));
   };
   const view = async (booking: BookingWithClient) => {
     const [result] = await views([booking]);

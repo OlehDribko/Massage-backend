@@ -3,7 +3,7 @@
   "info": {
     "title": "Massage booking API",
     "version": "1.0.0",
-    "description": "Booking API of the massage studio (modular monolith, one application). All payloads are JSON.\n\n## Try it out runs real operations\n\"Try it out\" sends real requests to **this server**, in the environment you opened the page from: bookings are created, profiles and schedules change, emails can be sent. Use test accounts and test data.\n\n## Sign-in happens in Firebase, not in this API\nGoogle, email/password and anonymous (guest) sign-in are done by the frontend with the **Firebase Authentication client SDK**. This API has no sign-in, sign-up or password routes. It only receives the resulting **Firebase ID token** in `Authorization: Bearer <token>` and verifies it on every request (signature, project, expiry, revocation, disabled account).\n\nTo try protected operations: obtain an ID token from your own Firebase session in the frontend (`await auth.currentUser.getIdToken()`), click **Authorize** and paste it. ID tokens expire after about an hour. The page does not keep the token after a reload. Never paste tokens of other people.\n\n## Who may do what\n- **Public** (no token): catalogue, availability, health, the marketing subscription form and its email links. A token sent to a public route is ignored.\n- **Guest**: Firebase anonymous session. Has a profile (`POST /api/me/sync`), sees and cancels own bookings, but **cannot book** (`BOOKING_NOT_READY` with `anonymous_session`).\n- **Registered client**: role `client`, not anonymous. To book or reschedule, the email must be verified and the profile needs a name and a phone (`bookingReadiness.blockers` lists what is missing).\n- **Gift card requests** (`POST /api/gift-card-requests`): the same profile requirements as booking (`GIFT_CARD_REQUEST_NOT_READY` with the same `blockers`); guests cannot submit.\n- **Administrator**: role `admin` (assigned by the owner with a command, never through the API), not anonymous, **verified email**. Only administrators use `/api/admin`; they do not book for themselves.\n- **Deleting the account** (`DELETE /api/me`): registered clients only, once nothing is pending (no booking that has not ended, no open gift card request). Afterwards the identity gets `403 ACCOUNT_DELETED` (or `401` once Firebase has deleted the user) everywhere.\n\nRoutes under `/api/me`, `/api/bookings`, `/api/gift-card-requests` and `/api/admin` exist only when Firebase is configured on the server; `/api/marketing` and `POST /api/me/marketing/subscription` only when marketing is enabled (otherwise `404 NOT_FOUND`).\n\n## Money\nInteger **euro cents**, currency `EUR` (8500 = 85,00 €).\n- `priceCents` — regular price; `effectivePriceCents` — price of a booking created **now**.\n- `salePriceCents` and `saleEndsAt` — only while a sale is active (server time strictly before `saleEndsAt`), otherwise both `null`. Exactly at `saleEndsAt` the regular price applies.\n- The price is decided by the server at the **moment the booking is created** (not the session date) and stored in the booking (`service.priceCents` of the booking). Rescheduling, the end of a sale and catalogue changes never change it. Prices in requests are not accepted.\n\n## Time\n- Requests: instants in ISO 8601 **with an offset** (`2027-03-02T08:00:00Z` or `2027-03-02T09:00:00+01:00`). Responses: UTC (`…Z`).\n- Business time zone: **Europe/Paris** (summer and winter time). Local dates are `YYYY-MM-DD`, local times `HH:MM`.\n- One minimum break of **15 minutes** between two sessions.\n- **Grid of starts:** every 15 minutes from the start of a free stretch: the start of a working interval, or the end of the previous session plus the break. The session must fit in the working interval (the break after the last session need not).\n- **Latest start 19:00** local time (inclusive).\n- **Working time** = the working intervals of the schedule (weekly rules or the exception of a date) minus closed dates and calendar blocks. Nights, non-working hours, days off and closed dates do not count; other clients' bookings do not reduce it.\n- A new start (booking or rescheduling) needs at least **2 h of working time** between now and the start (exactly 2 h is enough; otherwise `SLOT_UNAVAILABLE` `too_soon`) and must be before the end of the local day **today + 45 days**. Example with a 09:00–19:00 schedule: at 18:00 the earliest start is 10:00 the next working day.\n- **Rescheduling** by the client follows **the same rule**: allowed while the current start could still be booked as a new one, i.e. at least **2 h of working time** remain before it (exactly 2 h is enough). `deadlines.rescheduleUntil` is the last such moment, **inclusive** (possible while now ≤ it); `deadlines.cancelUntil` is exclusive (now < it). The service and the agreed price stay.\n- **Cancelling** (client or admin) only **before the start**.\n\n## Idempotency-Key\nRequired on `POST /api/bookings`, `POST /api/gift-card-requests` and `POST /api/admin/schedule/blocks` (the same rules; below for bookings; for blocks see that operation): 8–128 characters `[A-Za-z0-9_-]` (a UUID fits), one per booking attempt of the client. A repeat with the same key and the same request returns the original booking (`200`, header `Idempotent-Replayed: true`) with its original price, even after a sale has ended; no second booking or event. The same key with a different request is `422 IDEMPOTENCY_KEY_REUSED`. Rescheduling and cancelling are idempotent without a key: a repeat answers `changed: false`.\n\n## Email status\nBooking emails are separate from the booking status. `accepted` means **accepted by the email provider for sending, not delivered to the mailbox**. A failed email never cancels or changes the booking.\n\n## retryAfterSeconds\n- In errors (also the `Retry-After` header, and in the message): `AUTH_UNAVAILABLE` (5 s), `CALENDAR_BUSY` (2 s), `ACCOUNT_DELETION_BUSY` (2 s), `GIFT_CARD_REQUEST_BUSY` (2 s), `GIFT_CARD_REQUEST_LIMIT_REACHED` (until the oldest of the client's requests of the last 24 h is 24 h old), `CONFIRMATION_EMAIL_NOT_SENT`: the remaining resend block of the address after a provider rate limit (until the provider's Retry-After, or 10 minutes), otherwise 60 s. A retry before that sends nothing and answers `no_action`.\n- In `POST /api/me/marketing/subscription` with `outcome: \"no_action\"`: seconds until \"send again\" may send a new confirmation email (10-minute interval after a sent email; after a provider rate limit, until the provider's Retry-After).\n\n## Errors\n`{ \"message\": \"…\", \"code\": \"…\" }` plus fields of some codes (`errors`, `blockers`, `reason`, `retryAfterSeconds`, `currentConsentTextVersion`, `conflicts`, `activeBookings`, `openGiftCardRequests`). Unknown fields in request bodies are rejected (`400 VALIDATION_FAILED`). Malformed JSON: `400 INVALID_JSON`; body over 16 kB: `413 PAYLOAD_TOO_LARGE`; unknown route: `404 NOT_FOUND`."
+    "description": "Booking API of the massage studio (modular monolith, one application). All payloads are JSON.\n\n## Try it out runs real operations\n\"Try it out\" sends real requests to **this server**, in the environment you opened the page from: bookings are created, profiles and schedules change, emails can be sent. Use test accounts and test data.\n\n## Sign-in happens in Firebase, not in this API\nGoogle, email/password and anonymous (guest) sign-in are done by the frontend with the **Firebase Authentication client SDK**. This API has no sign-in, sign-up or password routes. It only receives the resulting **Firebase ID token** in `Authorization: Bearer <token>` and verifies it on every request (signature, project, expiry, revocation, disabled account).\n\nTo try protected operations: obtain an ID token from your own Firebase session in the frontend (`await auth.currentUser.getIdToken()`), click **Authorize** and paste it. ID tokens expire after about an hour. The page does not keep the token after a reload. Never paste tokens of other people.\n\n## Who may do what\n- **Public** (no token): catalogue, availability, health, the marketing subscription form and its email links. A token sent to a public route is ignored.\n- **Guest**: Firebase anonymous session. Has a profile (`POST /api/me/sync`), sees and cancels own bookings, but **cannot book** (`BOOKING_NOT_READY` with `anonymous_session`).\n- **Registered client**: role `client`, not anonymous. To book or reschedule, the email must be verified and the profile needs a name and a phone (`bookingReadiness.blockers` lists what is missing).\n- **Gift card requests** (`POST /api/gift-card-requests`): the same profile requirements as booking (`GIFT_CARD_REQUEST_NOT_READY` with the same `blockers`); guests cannot submit.\n- **Administrator**: role `admin` (assigned by the owner with a command, never through the API), not anonymous, **verified email**. Only administrators use `/api/admin`; they do not book for themselves.\n- **Deleting the account** (`DELETE /api/me`): registered clients only, once nothing is pending (no booking that has not ended, no open gift card request). Afterwards the identity gets `403 ACCOUNT_DELETED` (or `401` once Firebase has deleted the user) everywhere.\n\nRoutes under `/api/me`, `/api/bookings`, `/api/gift-card-requests` and `/api/admin` exist only when Firebase is configured on the server; `/api/marketing` and `POST /api/me/marketing/subscription` only when marketing is enabled (otherwise `404 NOT_FOUND`).\n\n## Money\nInteger **euro cents**, currency `EUR` (8500 = 85,00 €).\n- **Seasonal sales** (\"Offre de saison\"): a lower price of one service for a period of Paris dates, inclusive (00:00 of the first date to 24:00 of the last). At most one sale of a service at any moment. Managed by the admin (`/api/admin/service-sales`).\n- **The price is fixed when the booking is created**: if a sale existing at that moment covers the visit's start, the booking gets the sale price, otherwise the regular price. It is stored in the booking; rescheduling and later changes of sales (created, changed, ended, deleted) or of the catalogue never change it. Booking views: `service.priceCents` (what the visit costs), `service.regularPriceCents` (regular price when booked; show it crossed out when a sale applies), `service.salePriceCents` (the sale price applied, or `null`). Emails use the booking's price.\n- Catalogue: `priceCents` — regular price; `effectivePriceCents`, `salePriceCents`, `saleEndsAt` — for a visit starting **now** (`salePriceCents` and `saleEndsAt` only while a sale is active, otherwise `null`; exactly at `saleEndsAt` the regular price applies); `sales` — active and upcoming sales within the booking horizon, to show the price of the chosen day.\n- Prices in requests are not accepted.\n\n## Time\n- Requests: instants in ISO 8601 **with an offset** (`2027-03-02T08:00:00Z` or `2027-03-02T09:00:00+01:00`). Responses: UTC (`…Z`).\n- Business time zone: **Europe/Paris** (summer and winter time). Local dates are `YYYY-MM-DD`, local times `HH:MM`.\n- One minimum break of **15 minutes** between two sessions.\n- **Grid of starts:** every 15 minutes from the start of a free stretch: the start of a working interval, or the end of the previous session plus the break. The session must fit in the working interval (the break after the last session need not).\n- **Latest start 19:00** local time (inclusive).\n- **Working time** = the working intervals of the schedule (weekly rules or the exception of a date) minus closed dates and calendar blocks. Nights, non-working hours, days off and closed dates do not count; other clients' bookings do not reduce it.\n- A new start (booking or rescheduling) needs at least **2 h of working time** between now and the start (exactly 2 h is enough; otherwise `SLOT_UNAVAILABLE` `too_soon`) and must be before the end of the local day **today + 45 days**. Example with a 09:00–19:00 schedule: at 18:00 the earliest start is 10:00 the next working day.\n- **Rescheduling** by the client follows **the same rule**: allowed while the current start could still be booked as a new one, i.e. at least **2 h of working time** remain before it (exactly 2 h is enough). `deadlines.rescheduleUntil` is the last such moment, **inclusive** (possible while now ≤ it); `deadlines.cancelUntil` is exclusive (now < it). The service and the agreed price stay.\n- **Cancelling** (client or admin) only **before the start**.\n\n## Idempotency-Key\nRequired on `POST /api/bookings`, `POST /api/gift-card-requests` and `POST /api/admin/schedule/blocks` (the same rules; below for bookings; for blocks see that operation): 8–128 characters `[A-Za-z0-9_-]` (a UUID fits), one per booking attempt of the client. A repeat with the same key and the same request returns the original booking (`200`, header `Idempotent-Replayed: true`) with its original price, even after a sale has ended; no second booking or event. The same key with a different request is `422 IDEMPOTENCY_KEY_REUSED`. Rescheduling and cancelling are idempotent without a key: a repeat answers `changed: false`.\n\n## Email status\nBooking emails are separate from the booking status. `accepted` means **accepted by the email provider for sending, not delivered to the mailbox**. A failed email never cancels or changes the booking.\n\n## retryAfterSeconds\n- In errors (also the `Retry-After` header, and in the message): `AUTH_UNAVAILABLE` (5 s), `CALENDAR_BUSY` (2 s), `ACCOUNT_DELETION_BUSY` (2 s), `GIFT_CARD_REQUEST_BUSY` (2 s), `GIFT_CARD_REQUEST_LIMIT_REACHED` (until the oldest of the client's requests of the last 24 h is 24 h old), `CONFIRMATION_EMAIL_NOT_SENT`: the remaining resend block of the address after a provider rate limit (until the provider's Retry-After, or 10 minutes), otherwise 60 s. A retry before that sends nothing and answers `no_action`.\n- In `POST /api/me/marketing/subscription` with `outcome: \"no_action\"`: seconds until \"send again\" may send a new confirmation email (10-minute interval after a sent email; after a provider rate limit, until the provider's Retry-After).\n\n## Errors\n`{ \"message\": \"…\", \"code\": \"…\" }` plus fields of some codes (`errors`, `blockers`, `reason`, `retryAfterSeconds`, `currentConsentTextVersion`, `conflicts`, `activeBookings`, `openGiftCardRequests`). Unknown fields in request bodies are rejected (`400 VALIDATION_FAILED`). Malformed JSON: `400 INVALID_JSON`; body over 16 kB: `413 PAYLOAD_TOO_LARGE`; unknown route: `404 NOT_FOUND`."
   },
   "servers": [
     {
@@ -51,6 +51,10 @@
     {
       "name": "Admin: gift card requests",
       "description": "Gift card requests and their status (verified administrator)"
+    },
+    {
+      "name": "Admin: seasonal sales",
+      "description": "Services with their regular prices and seasonal sales (verified administrator)"
     }
   ],
   "paths": {
@@ -165,7 +169,8 @@
                       "effectivePriceCents": 8500,
                       "salePriceCents": null,
                       "saleEndsAt": null,
-                      "currency": "EUR"
+                      "currency": "EUR",
+                      "sales": []
                     }
                   ]
                 }
@@ -227,8 +232,20 @@
                     "priceCents": 8500,
                     "effectivePriceCents": 6900,
                     "salePriceCents": 6900,
-                    "saleEndsAt": "2026-11-30T23:00:00.000Z",
-                    "currency": "EUR"
+                    "saleEndsAt": "2027-03-14T23:00:00.000Z",
+                    "currency": "EUR",
+                    "sales": [
+                      {
+                        "salePriceCents": 6900,
+                        "startsAt": "2027-02-28T23:00:00.000Z",
+                        "endsAt": "2027-03-14T23:00:00.000Z"
+                      },
+                      {
+                        "salePriceCents": 7500,
+                        "startsAt": "2027-04-04T22:00:00.000Z",
+                        "endsAt": "2027-04-11T22:00:00.000Z"
+                      }
+                    ]
                   }
                 }
               }
@@ -2095,6 +2112,8 @@
                       "name": "Massage example",
                       "durationMinutes": 60,
                       "priceCents": 6900,
+                      "regularPriceCents": 8500,
+                      "salePriceCents": 6900,
                       "currency": "EUR"
                     },
                     "payment": "on_site",
@@ -2153,6 +2172,8 @@
                       "name": "Massage example",
                       "durationMinutes": 60,
                       "priceCents": 6900,
+                      "regularPriceCents": 8500,
+                      "salePriceCents": 6900,
                       "currency": "EUR"
                     },
                     "payment": "on_site",
@@ -2439,6 +2460,8 @@
                         "name": "Massage example",
                         "durationMinutes": 60,
                         "priceCents": 6900,
+                        "regularPriceCents": 8500,
+                        "salePriceCents": 6900,
                         "currency": "EUR"
                       },
                       "payment": "on_site",
@@ -2615,6 +2638,8 @@
                       "name": "Massage example",
                       "durationMinutes": 60,
                       "priceCents": 6900,
+                      "regularPriceCents": 8500,
+                      "salePriceCents": 6900,
                       "currency": "EUR"
                     },
                     "payment": "on_site",
@@ -2835,6 +2860,8 @@
                       "name": "Massage example",
                       "durationMinutes": 60,
                       "priceCents": 6900,
+                      "regularPriceCents": 8500,
+                      "salePriceCents": 6900,
                       "currency": "EUR"
                     },
                     "payment": "on_site",
@@ -3124,6 +3151,8 @@
                       "name": "Massage example",
                       "durationMinutes": 60,
                       "priceCents": 6900,
+                      "regularPriceCents": 8500,
+                      "salePriceCents": 6900,
                       "currency": "EUR"
                     },
                     "payment": "on_site",
@@ -5154,6 +5183,1138 @@
         }
       }
     },
+    "/api/admin/services": {
+      "get": {
+        "operationId": "listAdminServices",
+        "tags": [
+          "Admin: seasonal sales"
+        ],
+        "summary": "Bookable services with their regular prices and sales",
+        "description": "Every bookable (not archived) service variant with its regular price and all its sales (scheduled, active, finished), oldest first. Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Services",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminServiceList"
+                },
+                "example": {
+                  "timeZone": "Europe/Paris",
+                  "services": [
+                    {
+                      "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                      "name": "Massage example",
+                      "durationMinutes": 60,
+                      "priceCents": 8500,
+                      "currency": "EUR",
+                      "sales": [
+                        {
+                          "id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                          "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                          "salePriceCents": 6900,
+                          "startsOn": "2027-03-01",
+                          "endsOn": "2027-03-14",
+                          "startsAt": "2027-02-28T23:00:00.000Z",
+                          "endsAt": "2027-03-14T23:00:00.000Z",
+                          "status": "active",
+                          "endedEarlyAt": null,
+                          "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                          "updatedByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                          "createdAt": "2027-02-20T09:00:00.000Z",
+                          "updatedAt": "2027-02-20T09:00:00.000Z"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Firebase cannot be reached to verify the token",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/service-sales": {
+      "post": {
+        "operationId": "createServiceSales",
+        "tags": [
+          "Admin: seasonal sales"
+        ],
+        "summary": "Create sales of several services for one period (all or nothing)",
+        "description": "One period of local dates (Europe/Paris), inclusive: from 00:00 of `startsOn` to 24:00 of `endsOn`; up to 100 items, one per service, each with its sale price in whole cents. Checks: `startsOn` today or later, `startsOn` ≤ `endsOn`; each service exists and is not archived; 0 < `salePriceCents` < its regular price. Invalid items are reported together (`400 VALIDATION_FAILED`, `errors[].field` = `[\"items\", index, \"serviceId\" | \"salePriceCents\"]`). A service that already has a sale overlapping the period: `409 SALE_OVERLAP` with `saleConflicts`. Nothing is written unless every item is valid. Bookings created from then on for a visit in the period get the sale price; existing bookings keep theirs. Requires `Idempotency-Key`: a repeat with the same body returns the sales it created that still exist (`200`, `Idempotent-Replayed: true`); the same key with another body is `422 IDEMPOTENCY_KEY_REUSED`. Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "8–128 characters [A-Za-z0-9_-]; one per batch the admin decides to create. Repeat it to retry safely.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,128}$"
+            },
+            "example": "6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "startsOn": {
+                    "type": "string"
+                  },
+                  "endsOn": {
+                    "type": "string"
+                  },
+                  "items": {
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "serviceId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "salePriceCents": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10000000
+                        }
+                      },
+                      "required": [
+                        "serviceId",
+                        "salePriceCents"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "startsOn",
+                  "endsOn",
+                  "items"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "startsOn": "2027-03-01",
+                "endsOn": "2027-03-14",
+                "items": [
+                  {
+                    "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                    "salePriceCents": 6900
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Repeat of an earlier request with the same key: its sales as they are now",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "true",
+                "schema": {
+                  "type": "string",
+                  "const": "true"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSaleBatchResult"
+                },
+                "example": {
+                  "timeZone": "Europe/Paris",
+                  "sales": [
+                    {
+                      "id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                      "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                      "salePriceCents": 6900,
+                      "startsOn": "2027-03-01",
+                      "endsOn": "2027-03-14",
+                      "startsAt": "2027-02-28T23:00:00.000Z",
+                      "endsAt": "2027-03-14T23:00:00.000Z",
+                      "status": "active",
+                      "endedEarlyAt": null,
+                      "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                      "updatedByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                      "createdAt": "2027-02-20T09:00:00.000Z",
+                      "updatedAt": "2027-02-20T09:00:00.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSaleBatchResult"
+                },
+                "example": {
+                  "timeZone": "Europe/Paris",
+                  "sales": [
+                    {
+                      "id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                      "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                      "salePriceCents": 6900,
+                      "startsOn": "2027-03-01",
+                      "endsOn": "2027-03-14",
+                      "startsAt": "2027-02-28T23:00:00.000Z",
+                      "endsAt": "2027-03-14T23:00:00.000Z",
+                      "status": "scheduled",
+                      "endedEarlyAt": null,
+                      "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                      "updatedByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                      "createdAt": "2027-02-20T09:00:00.000Z",
+                      "updatedAt": "2027-02-20T09:00:00.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, items or key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "VALIDATION_FAILED": {
+                    "value": {
+                      "message": "Validation failed",
+                      "code": "VALIDATION_FAILED",
+                      "errors": [
+                        {
+                          "field": [
+                            "items",
+                            1,
+                            "salePriceCents"
+                          ],
+                          "message": "must be below the regular price (8500 cents)"
+                        }
+                      ]
+                    }
+                  },
+                  "IDEMPOTENCY_KEY_REQUIRED": {
+                    "value": {
+                      "message": "Idempotency-Key header is required",
+                      "code": "IDEMPOTENCY_KEY_REQUIRED"
+                    }
+                  },
+                  "INVALID_JSON": {
+                    "value": {
+                      "message": "Malformed JSON request body",
+                      "code": "INVALID_JSON"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A service already has a sale in this period",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "SALE_OVERLAP": {
+                    "value": {
+                      "message": "A service already has a sale in this period",
+                      "code": "SALE_OVERLAP",
+                      "saleConflicts": [
+                        {
+                          "itemIndex": 0,
+                          "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                          "serviceName": "Massage example",
+                          "sale": {
+                            "id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                            "salePriceCents": 6900,
+                            "startsOn": "2027-03-01",
+                            "endsOn": "2027-03-14",
+                            "startsAt": "2027-02-28T23:00:00.000Z",
+                            "endsAt": "2027-03-14T23:00:00.000Z"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Key reused for another request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "IDEMPOTENCY_KEY_REUSED": {
+                    "value": {
+                      "message": "This Idempotency-Key was already used for a different request",
+                      "code": "IDEMPOTENCY_KEY_REUSED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  },
+                  "SALE_BUSY": {
+                    "value": {
+                      "message": "The catalogue is busy; retry shortly",
+                      "code": "SALE_BUSY",
+                      "retryAfterSeconds": 2
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/service-sales/{saleId}": {
+      "patch": {
+        "operationId": "updateServiceSale",
+        "tags": [
+          "Admin: seasonal sales"
+        ],
+        "summary": "Change the price and/or the dates of a sale that has not started",
+        "description": "Only a scheduled sale (its start still to come); a sale that has started cannot be changed, only ended (`409 SALE_ALREADY_STARTED`, then `POST …/end`). Any of `salePriceCents`, `startsOn`, `endsOn`; the others keep their values. The result is checked like a new sale (`400`: `startsOn` today or later, `startsOn` ≤ `endsOn`, price below the regular price, service not archived; `409 SALE_OVERLAP` with another sale of the service). Existing bookings keep their price. Repeating a request changes nothing (`changed: false`). Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "saleId",
+            "in": "path",
+            "required": true,
+            "description": "Sale id (from GET /api/admin/services)",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "example": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "salePriceCents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000000
+                  },
+                  "startsOn": {
+                    "type": "string"
+                  },
+                  "endsOn": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {
+                "endsOn": "2027-03-21"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The sale now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSaleUpdateResult"
+                },
+                "example": {
+                  "timeZone": "Europe/Paris",
+                  "sale": {
+                    "id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                    "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                    "salePriceCents": 6900,
+                    "startsOn": "2027-03-01",
+                    "endsOn": "2027-03-21",
+                    "startsAt": "2027-02-28T23:00:00.000Z",
+                    "endsAt": "2027-03-21T23:00:00.000Z",
+                    "status": "active",
+                    "endedEarlyAt": null,
+                    "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "updatedByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "createdAt": "2027-02-20T09:00:00.000Z",
+                    "updatedAt": "2027-03-05T09:00:00.000Z"
+                  },
+                  "changed": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "VALIDATION_FAILED": {
+                    "value": {
+                      "message": "Validation failed",
+                      "code": "VALIDATION_FAILED",
+                      "errors": [
+                        {
+                          "field": [
+                            "endsOn"
+                          ],
+                          "message": "Invalid input"
+                        }
+                      ]
+                    }
+                  },
+                  "INVALID_JSON": {
+                    "value": {
+                      "message": "Malformed JSON request body",
+                      "code": "INVALID_JSON"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such sale",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "SALE_NOT_FOUND": {
+                    "value": {
+                      "message": "Sale not found",
+                      "code": "SALE_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already started, or another sale of the service in the period",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "SALE_ALREADY_STARTED": {
+                    "value": {
+                      "message": "This sale has already started: it can only be ended",
+                      "code": "SALE_ALREADY_STARTED",
+                      "saleStatus": "active"
+                    }
+                  },
+                  "SALE_OVERLAP": {
+                    "value": {
+                      "message": "A service already has a sale in this period",
+                      "code": "SALE_OVERLAP"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  },
+                  "SALE_BUSY": {
+                    "value": {
+                      "message": "The catalogue is busy; retry shortly",
+                      "code": "SALE_BUSY",
+                      "retryAfterSeconds": 2
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteServiceSale",
+        "tags": [
+          "Admin: seasonal sales"
+        ],
+        "summary": "Delete a sale that has not started",
+        "description": "Only a scheduled sale (its start still to come); a started one is `409 SALE_ALREADY_STARTED` (end it instead). Bookings already made keep their price. Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "saleId",
+            "in": "path",
+            "required": true,
+            "description": "Sale id (from GET /api/admin/services)",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "example": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSaleDeleted"
+                },
+                "example": {
+                  "id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                  "deleted": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such sale",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "SALE_NOT_FOUND": {
+                    "value": {
+                      "message": "Sale not found",
+                      "code": "SALE_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "SALE_ALREADY_STARTED": {
+                    "value": {
+                      "message": "This sale has already started: it can only be ended",
+                      "code": "SALE_ALREADY_STARTED",
+                      "saleStatus": "active"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  },
+                  "SALE_BUSY": {
+                    "value": {
+                      "message": "The catalogue is busy; retry shortly",
+                      "code": "SALE_BUSY",
+                      "retryAfterSeconds": 2
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/service-sales/{saleId}/end": {
+      "post": {
+        "operationId": "endServiceSale",
+        "tags": [
+          "Admin: seasonal sales"
+        ],
+        "summary": "End (cancel) a running sale now",
+        "description": "Only an active sale: `endsAt` and `endedEarlyAt` become now; bookings created from now on get the regular price, bookings already made keep their price. The confirmation step is the frontend's. A sale that has not started or is over: `409 SALE_NOT_ACTIVE` (delete a scheduled one instead). No body. Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "saleId",
+            "in": "path",
+            "required": true,
+            "description": "Sale id (from GET /api/admin/services)",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "example": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The sale now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSaleResult"
+                },
+                "example": {
+                  "timeZone": "Europe/Paris",
+                  "sale": {
+                    "id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                    "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                    "salePriceCents": 6900,
+                    "startsOn": "2027-03-01",
+                    "endsOn": "2027-03-05",
+                    "startsAt": "2027-02-28T23:00:00.000Z",
+                    "endsAt": "2027-03-05T10:00:00.000Z",
+                    "status": "finished",
+                    "endedEarlyAt": "2027-03-05T10:00:00.000Z",
+                    "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "updatedByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "createdAt": "2027-02-20T09:00:00.000Z",
+                    "updatedAt": "2027-03-05T10:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such sale",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "SALE_NOT_FOUND": {
+                    "value": {
+                      "message": "Sale not found",
+                      "code": "SALE_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "SALE_NOT_ACTIVE": {
+                    "value": {
+                      "message": "Only a sale that is running can be ended",
+                      "code": "SALE_NOT_ACTIVE",
+                      "saleStatus": "scheduled"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  },
+                  "SALE_BUSY": {
+                    "value": {
+                      "message": "The catalogue is busy; retry shortly",
+                      "code": "SALE_BUSY",
+                      "retryAfterSeconds": 2
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/schedule/blocks": {
       "get": {
         "operationId": "listScheduleBlocks",
@@ -7071,6 +8232,8 @@
                         "name": "Massage example",
                         "durationMinutes": 60,
                         "priceCents": 6900,
+                        "regularPriceCents": 8500,
+                        "salePriceCents": 6900,
                         "currency": "EUR"
                       },
                       "payment": "on_site",
@@ -7297,6 +8460,8 @@
                       "name": "Massage example",
                       "durationMinutes": 60,
                       "priceCents": 6900,
+                      "regularPriceCents": 8500,
+                      "salePriceCents": 6900,
                       "currency": "EUR"
                     },
                     "payment": "on_site",
@@ -7539,6 +8704,8 @@
                       "name": "Massage example",
                       "durationMinutes": 60,
                       "priceCents": 6900,
+                      "regularPriceCents": 8500,
+                      "salePriceCents": 6900,
                       "currency": "EUR"
                     },
                     "payment": "on_site",
@@ -8623,12 +9790,110 @@
             ]
           },
           "retryAfterSeconds": {
-            "description": "When to retry (also sent as the Retry-After header): AUTH_UNAVAILABLE, ACCOUNT_DELETION_BUSY, CALENDAR_BUSY, CONFIRMATION_EMAIL_NOT_SENT, GIFT_CARD_REQUEST_BUSY, GIFT_CARD_REQUEST_LIMIT_REACHED",
+            "description": "When to retry (also sent as the Retry-After header): AUTH_UNAVAILABLE, ACCOUNT_DELETION_BUSY, CALENDAR_BUSY, CONFIRMATION_EMAIL_NOT_SENT, GIFT_CARD_REQUEST_BUSY, GIFT_CARD_REQUEST_LIMIT_REACHED, SALE_BUSY",
             "type": "integer"
           },
           "currentConsentTextVersion": {
             "description": "CONSENT_TEXT_OUTDATED: the version to show instead",
             "type": "string"
+          },
+          "saleConflicts": {
+            "description": "SALE_OVERLAP: existing sales whose period overlaps the requested one (at most one sale per service at any moment)",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "itemIndex": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Index of the item in the batch (POST); null for PATCH"
+                },
+                "serviceId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "serviceName": {
+                  "type": "string"
+                },
+                "sale": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "salePriceCents": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Integer euro cents"
+                    },
+                    "startsOn": {
+                      "type": "string",
+                      "format": "date",
+                      "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+                      "examples": [
+                        "2027-03-02"
+                      ]
+                    },
+                    "endsOn": {
+                      "type": "string",
+                      "format": "date",
+                      "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+                      "examples": [
+                        "2027-03-02"
+                      ]
+                    },
+                    "startsAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Moment in UTC, ISO 8601 with Z",
+                      "examples": [
+                        "2027-03-02T08:00:00.000Z"
+                      ]
+                    },
+                    "endsAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Moment in UTC, ISO 8601 with Z",
+                      "examples": [
+                        "2027-03-02T08:00:00.000Z"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "salePriceCents",
+                    "startsOn",
+                    "endsOn",
+                    "startsAt",
+                    "endsAt"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "itemIndex",
+                "serviceId",
+                "serviceName",
+                "sale"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "saleStatus": {
+            "description": "SALE_NOT_ACTIVE, SALE_ALREADY_STARTED (change or delete of a sale that has started): the sale's current status",
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "active",
+              "finished"
+            ]
           },
           "conflicts": {
             "description": "SCHEDULE_CONFLICT: active bookings the change would leave outside working hours",
@@ -8841,7 +10106,7 @@
           "effectivePriceCents": {
             "type": "integer",
             "minimum": 0,
-            "description": "Price of a booking created now: the sale price while a sale is active, otherwise priceCents"
+            "description": "Price of a visit starting now: the sale price while a seasonal sale is active, otherwise priceCents"
           },
           "salePriceCents": {
             "anyOf": [
@@ -8854,7 +10119,7 @@
                 "type": "null"
               }
             ],
-            "description": "Only while a sale is active; otherwise null"
+            "description": "Only while a sale is active now; otherwise null"
           },
           "saleEndsAt": {
             "anyOf": [
@@ -8870,11 +10135,47 @@
                 "type": "null"
               }
             ],
-            "description": "End of the active sale (UTC, exclusive); otherwise null"
+            "description": "End of the sale active now (UTC, exclusive); otherwise null"
           },
           "currency": {
             "type": "string",
             "const": "EUR"
+          },
+          "sales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "salePriceCents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Integer euro cents"
+                },
+                "startsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Start of the period (00:00 Paris of its first date), inclusive",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "endsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "End of the period (24:00 Paris of its last date, or the moment it was ended early), exclusive",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                }
+              },
+              "required": [
+                "salePriceCents",
+                "startsAt",
+                "endsAt"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Active and upcoming seasonal sales (\"Offre de saison\") overlapping the booking horizon, by start. A booking created now for a visit whose start lies in [startsAt, endsAt) gets salePriceCents; use it to show the price of the chosen day"
           }
         },
         "required": [
@@ -8887,7 +10188,8 @@
           "effectivePriceCents",
           "salePriceCents",
           "saleEndsAt",
-          "currency"
+          "currency",
+          "sales"
         ],
         "additionalProperties": false,
         "examples": [
@@ -8903,8 +10205,20 @@
             "priceCents": 8500,
             "effectivePriceCents": 6900,
             "salePriceCents": 6900,
-            "saleEndsAt": "2026-11-30T23:00:00.000Z",
-            "currency": "EUR"
+            "saleEndsAt": "2026-12-31T23:00:00.000Z",
+            "currency": "EUR",
+            "sales": [
+              {
+                "salePriceCents": 6900,
+                "startsAt": "2026-11-30T23:00:00.000Z",
+                "endsAt": "2026-12-31T23:00:00.000Z"
+              },
+              {
+                "salePriceCents": 7500,
+                "startsAt": "2027-01-09T23:00:00.000Z",
+                "endsAt": "2027-01-12T23:00:00.000Z"
+              }
+            ]
           }
         ]
       },
@@ -9740,7 +11054,25 @@
               "priceCents": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Integer euro cents"
+                "description": "What the visit costs, fixed when the booking was created: the seasonal sale price if a sale covered startsAt then, otherwise the regular price. Rescheduling and later changes of sales never change it. Paid on site"
+              },
+              "regularPriceCents": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Regular price when the booking was created; show it crossed out when salePriceCents is set"
+              },
+              "salePriceCents": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Integer euro cents"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The sale price applied when the booking was created (= priceCents); null when none"
               },
               "currency": {
                 "type": "string"
@@ -9751,10 +11083,12 @@
               "name",
               "durationMinutes",
               "priceCents",
+              "regularPriceCents",
+              "salePriceCents",
               "currency"
             ],
             "additionalProperties": false,
-            "description": "Snapshot taken when the booking was created: priceCents is the agreed price (the sale price if a sale was active then). Never changed afterwards (rescheduling, end of a sale, catalogue changes)"
+            "description": "Snapshot taken when the booking was created; never changed afterwards (rescheduling, changes of sales or of the catalogue)"
           },
           "payment": {
             "type": "string",
@@ -10095,7 +11429,25 @@
               "priceCents": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Integer euro cents"
+                "description": "What the visit costs, fixed when the booking was created: the seasonal sale price if a sale covered startsAt then, otherwise the regular price. Rescheduling and later changes of sales never change it. Paid on site"
+              },
+              "regularPriceCents": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Regular price when the booking was created; show it crossed out when salePriceCents is set"
+              },
+              "salePriceCents": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Integer euro cents"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The sale price applied when the booking was created (= priceCents); null when none"
               },
               "currency": {
                 "type": "string"
@@ -10106,10 +11458,12 @@
               "name",
               "durationMinutes",
               "priceCents",
+              "regularPriceCents",
+              "salePriceCents",
               "currency"
             ],
             "additionalProperties": false,
-            "description": "Snapshot taken when the booking was created: priceCents is the agreed price (the sale price if a sale was active then). Never changed afterwards (rescheduling, end of a sale, catalogue changes)"
+            "description": "Snapshot taken when the booking was created; never changed afterwards (rescheduling, changes of sales or of the catalogue)"
           },
           "payment": {
             "type": "string",
@@ -10856,6 +12210,276 @@
           "pageSize",
           "total",
           "giftCardRequests"
+        ],
+        "additionalProperties": false
+      },
+      "AdminSale": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "serviceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "salePriceCents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Sale price, integer euro cents (> 0 and below the regular price when set)"
+          },
+          "startsOn": {
+            "type": "string",
+            "format": "date",
+            "description": "First date (Europe/Paris), inclusive: from 00:00; today or later when set",
+            "examples": [
+              "2027-03-02"
+            ]
+          },
+          "endsOn": {
+            "type": "string",
+            "format": "date",
+            "description": "Last date (Europe/Paris), inclusive: until 24:00 (the date of the early end when ended early)",
+            "examples": [
+              "2027-03-02"
+            ]
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the period, inclusive",
+            "examples": [
+              "2027-03-02T08:00:00.000Z"
+            ]
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "End of the period, exclusive (the moment of the early end when ended early)",
+            "examples": [
+              "2027-03-02T08:00:00.000Z"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "active",
+              "finished"
+            ],
+            "description": "By the server clock: not started, running, over"
+          },
+          "endedEarlyAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "Moment in UTC, ISO 8601 with Z",
+                "examples": [
+                  "2027-03-02T08:00:00.000Z"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the admin ended it early; otherwise null"
+          },
+          "createdByProfileId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Admin who created it; null for a sale copied from the old service sale fields by the migration"
+          },
+          "updatedByProfileId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Admin who last changed it; null as above"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Moment in UTC, ISO 8601 with Z",
+            "examples": [
+              "2027-03-02T08:00:00.000Z"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Moment in UTC, ISO 8601 with Z",
+            "examples": [
+              "2027-03-02T08:00:00.000Z"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "serviceId",
+          "salePriceCents",
+          "startsOn",
+          "endsOn",
+          "startsAt",
+          "endsAt",
+          "status",
+          "endedEarlyAt",
+          "createdByProfileId",
+          "updatedByProfileId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "AdminService": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "durationMinutes": {
+            "type": "integer"
+          },
+          "priceCents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Regular price, integer euro cents"
+          },
+          "currency": {
+            "type": "string",
+            "const": "EUR"
+          },
+          "sales": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminSale"
+            },
+            "description": "All sales of the service (active, scheduled, finished), oldest first"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "durationMinutes",
+          "priceCents",
+          "currency",
+          "sales"
+        ],
+        "additionalProperties": false
+      },
+      "AdminServiceList": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string",
+            "const": "Europe/Paris"
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminService"
+            },
+            "description": "Bookable (not archived) services by name"
+          }
+        },
+        "required": [
+          "timeZone",
+          "services"
+        ],
+        "additionalProperties": false
+      },
+      "AdminSaleBatchResult": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string",
+            "const": "Europe/Paris"
+          },
+          "sales": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminSale"
+            },
+            "description": "In the order of the items"
+          }
+        },
+        "required": [
+          "timeZone",
+          "sales"
+        ],
+        "additionalProperties": false
+      },
+      "AdminSaleResult": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string",
+            "const": "Europe/Paris"
+          },
+          "sale": {
+            "$ref": "#/components/schemas/AdminSale"
+          }
+        },
+        "required": [
+          "timeZone",
+          "sale"
+        ],
+        "additionalProperties": false
+      },
+      "AdminSaleUpdateResult": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string",
+            "const": "Europe/Paris"
+          },
+          "sale": {
+            "$ref": "#/components/schemas/AdminSale"
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "false: the sale already had these values, nothing was written"
+          }
+        },
+        "required": [
+          "timeZone",
+          "sale",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "AdminSaleDeleted": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deleted": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "id",
+          "deleted"
         ],
         "additionalProperties": false
       },

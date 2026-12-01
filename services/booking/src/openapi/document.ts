@@ -15,6 +15,7 @@ import {
   weeklyScheduleSchema,
 } from "../modules/schedule/schedule.schema.js";
 import { DEFAULT_BOOKING_RULES } from "../modules/schedule/booking-rules.js";
+import { createSalesSchema, MAX_SALE_ITEMS, updateSaleSchema } from "../modules/catalog/service-sale.schema.js";
 import { BLOCK_NOTE_MAX_LENGTH, BLOCK_TITLE_MAX_LENGTH, createBlockSchema, updateBlockSchema } from "../modules/schedule/schedule-block.schema.js";
 import { BLOCK_HORIZON_DAYS } from "../modules/schedule/schedule-block.service.js";
 import {
@@ -22,6 +23,13 @@ import {
   adminGiftCardRequestListSchema,
   adminGiftCardRequestSchema,
   adminNotificationSchema,
+  adminSaleBatchResultSchema,
+  adminSaleDeletedSchema,
+  adminSaleResultSchema,
+  adminSaleSchema,
+  adminSaleUpdateResultSchema,
+  adminServiceListSchema,
+  adminServiceSchema,
   availabilitySchema,
   clientBookingSchema,
   clientGiftCardRequestSchema,
@@ -138,6 +146,13 @@ const COMPONENT_SCHEMAS = {
   GiftCardRequest: clientGiftCardRequestSchema,
   AdminGiftCardRequest: adminGiftCardRequestSchema,
   AdminGiftCardRequestList: adminGiftCardRequestListSchema,
+  AdminSale: adminSaleSchema,
+  AdminService: adminServiceSchema,
+  AdminServiceList: adminServiceListSchema,
+  AdminSaleBatchResult: adminSaleBatchResultSchema,
+  AdminSaleResult: adminSaleResultSchema,
+  AdminSaleUpdateResult: adminSaleUpdateResultSchema,
+  AdminSaleDeleted: adminSaleDeletedSchema,
   Schedule: scheduleViewSchema,
   ScheduleException: scheduleExceptionViewSchema,
   ScheduleDay: scheduleDayViewSchema,
@@ -280,6 +295,26 @@ const SERVICE_EXAMPLE = {
   salePriceCents: null,
   saleEndsAt: null,
   currency: "EUR",
+  sales: [],
+};
+const SALE_ID = "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d";
+const saleIdParam = pathParam("saleId", "Sale id (from GET /api/admin/services)", { type: "string", format: "uuid" }, SALE_ID);
+/** A sale of the example service for the first two weeks of March 2027 (Paris). */
+const SALE_EXAMPLE = {
+  id: SALE_ID,
+  serviceId: SERVICE_ID,
+  salePriceCents: 6900,
+  startsOn: "2027-03-01",
+  endsOn: "2027-03-14",
+  startsAt: "2027-02-28T23:00:00.000Z",
+  endsAt: "2027-03-14T23:00:00.000Z",
+  status: "active",
+  endedEarlyAt: null,
+  // The admin (ADMIN_PROFILE_ID below).
+  createdByProfileId: "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+  updatedByProfileId: "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+  createdAt: "2027-02-20T09:00:00.000Z",
+  updatedAt: "2027-02-20T09:00:00.000Z",
 };
 const BOOKING_EXAMPLE = {
   id: BOOKING_ID,
@@ -288,7 +323,8 @@ const BOOKING_EXAMPLE = {
   timeZone: "Europe/Paris",
   startsAt: "2027-03-02T08:00:00.000Z",
   endsAt: "2027-03-02T09:00:00.000Z",
-  service: { id: SERVICE_ID, name: "Massage example", durationMinutes: 60, priceCents: 6900, currency: "EUR" },
+  // Booked while SALE_EXAMPLE covered 2027-03-02: the sale price is stored in the booking.
+  service: { id: SERVICE_ID, name: "Massage example", durationMinutes: 60, priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900, currency: "EUR" },
   payment: "on_site",
   cancellation: null,
   allowedActions: { reschedule: true, cancel: true },
@@ -456,9 +492,10 @@ Routes under \`/api/me\`, \`/api/bookings\`, \`/api/gift-card-requests\` and \`/
 
 ## Money
 Integer **euro cents**, currency \`EUR\` (8500 = 85,00 €).
-- \`priceCents\` — regular price; \`effectivePriceCents\` — price of a booking created **now**.
-- \`salePriceCents\` and \`saleEndsAt\` — only while a sale is active (server time strictly before \`saleEndsAt\`), otherwise both \`null\`. Exactly at \`saleEndsAt\` the regular price applies.
-- The price is decided by the server at the **moment the booking is created** (not the session date) and stored in the booking (\`service.priceCents\` of the booking). Rescheduling, the end of a sale and catalogue changes never change it. Prices in requests are not accepted.
+- **Seasonal sales** ("Offre de saison"): a lower price of one service for a period of Paris dates, inclusive (00:00 of the first date to 24:00 of the last). At most one sale of a service at any moment. Managed by the admin (\`/api/admin/service-sales\`).
+- **The price is fixed when the booking is created**: if a sale existing at that moment covers the visit's start, the booking gets the sale price, otherwise the regular price. It is stored in the booking; rescheduling and later changes of sales (created, changed, ended, deleted) or of the catalogue never change it. Booking views: \`service.priceCents\` (what the visit costs), \`service.regularPriceCents\` (regular price when booked; show it crossed out when a sale applies), \`service.salePriceCents\` (the sale price applied, or \`null\`). Emails use the booking's price.
+- Catalogue: \`priceCents\` — regular price; \`effectivePriceCents\`, \`salePriceCents\`, \`saleEndsAt\` — for a visit starting **now** (\`salePriceCents\` and \`saleEndsAt\` only while a sale is active, otherwise \`null\`; exactly at \`saleEndsAt\` the regular price applies); \`sales\` — active and upcoming sales within the booking horizon, to show the price of the chosen day.
+- Prices in requests are not accepted.
 
 ## Time
 - Requests: instants in ISO 8601 **with an offset** (\`2027-03-02T08:00:00Z\` or \`2027-03-02T09:00:00+01:00\`). Responses: UTC (\`…Z\`).
@@ -534,7 +571,16 @@ const paths = (): OpenApiDocument["paths"] => ({
       parameters: [serviceIdParam],
       responses: {
         "200": ok("The service", object({ service: ref("Service") }), {
-          service: { ...SERVICE_EXAMPLE, effectivePriceCents: 6900, salePriceCents: 6900, saleEndsAt: "2026-11-30T23:00:00.000Z" },
+          service: {
+            ...SERVICE_EXAMPLE,
+            effectivePriceCents: 6900,
+            salePriceCents: 6900,
+            saleEndsAt: "2027-03-14T23:00:00.000Z",
+            sales: [
+              { salePriceCents: 6900, startsAt: "2027-02-28T23:00:00.000Z", endsAt: "2027-03-14T23:00:00.000Z" },
+              { salePriceCents: 7500, startsAt: "2027-04-04T22:00:00.000Z", endsAt: "2027-04-11T22:00:00.000Z" },
+            ],
+          },
         }),
         "404": errors("Unknown or not bookable", [{ message: "Service not found", code: "SERVICE_NOT_FOUND" }]),
       },
@@ -1065,6 +1111,146 @@ const paths = (): OpenApiDocument["paths"] => ({
       ),
     }),
   },
+  "/api/admin/services": {
+    get: op({
+      operationId: "listAdminServices",
+      tags: ["Admin: seasonal sales"],
+      summary: "Bookable services with their regular prices and sales",
+      description: "Every bookable (not archived) service variant with its regular price and all its sales (scheduled, active, finished), oldest first. Verified administrator only.",
+      security: PROTECTED,
+      responses: withAuth(
+        {
+          "200": ok("Services", ref("AdminServiceList"), {
+            timeZone: "Europe/Paris",
+            services: [{ id: SERVICE_ID, name: "Massage example", durationMinutes: 60, priceCents: 8500, currency: "EUR", sales: [SALE_EXAMPLE] }],
+          }),
+        },
+        adminOnly(),
+      ),
+    }),
+  },
+  "/api/admin/service-sales": {
+    post: op({
+      operationId: "createServiceSales",
+      tags: ["Admin: seasonal sales"],
+      summary: "Create sales of several services for one period (all or nothing)",
+      description: `One period of local dates (${rules.timeZone}), inclusive: from 00:00 of \`startsOn\` to 24:00 of \`endsOn\`; up to ${String(MAX_SALE_ITEMS)} items, one per service, each with its sale price in whole cents. Checks: \`startsOn\` today or later, \`startsOn\` ≤ \`endsOn\`; each service exists and is not archived; 0 < \`salePriceCents\` < its regular price. Invalid items are reported together (\`400 VALIDATION_FAILED\`, \`errors[].field\` = \`["items", index, "serviceId" | "salePriceCents"]\`). A service that already has a sale overlapping the period: \`409 SALE_OVERLAP\` with \`saleConflicts\`. Nothing is written unless every item is valid. Bookings created from then on for a visit in the period get the sale price; existing bookings keep theirs. Requires \`Idempotency-Key\`: a repeat with the same body returns the sales it created that still exist (\`200\`, \`Idempotent-Replayed: true\`); the same key with another body is \`422 IDEMPOTENCY_KEY_REUSED\`. Verified administrator only.`,
+      security: PROTECTED,
+      parameters: [
+        {
+          name: "Idempotency-Key",
+          in: "header",
+          required: true,
+          description: "8–128 characters [A-Za-z0-9_-]; one per batch the admin decides to create. Repeat it to retry safely.",
+          schema: { type: "string", pattern: "^[A-Za-z0-9_-]{8,128}$" },
+          example: "6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a",
+        },
+      ],
+      requestBody: {
+        required: true,
+        content: json(input(createSalesSchema), { startsOn: "2027-03-01", endsOn: "2027-03-14", items: [{ serviceId: SERVICE_ID, salePriceCents: 6900 }] }),
+      },
+      responses: withAuth(
+        {
+          "201": ok("Created", ref("AdminSaleBatchResult"), { timeZone: "Europe/Paris", sales: [{ ...SALE_EXAMPLE, status: "scheduled" }] }),
+          "200": ok("Repeat of an earlier request with the same key: its sales as they are now", ref("AdminSaleBatchResult"), { timeZone: "Europe/Paris", sales: [SALE_EXAMPLE] }, {
+            "Idempotent-Replayed": { description: "true", schema: { type: "string", const: "true" } },
+          }),
+          "400": errors("Invalid body, items or key", [
+            {
+              message: "Validation failed",
+              code: "VALIDATION_FAILED",
+              errors: [{ field: ["items", 1, "salePriceCents"], message: "must be below the regular price (8500 cents)" }],
+            },
+            { message: "Idempotency-Key header is required", code: "IDEMPOTENCY_KEY_REQUIRED" },
+            INVALID_JSON,
+          ]),
+          "409": errors("A service already has a sale in this period", [
+            {
+              message: "A service already has a sale in this period",
+              code: "SALE_OVERLAP",
+              saleConflicts: [
+                {
+                  itemIndex: 0,
+                  serviceId: SERVICE_ID,
+                  serviceName: "Massage example",
+                  sale: { id: SALE_ID, salePriceCents: 6900, startsOn: "2027-03-01", endsOn: "2027-03-14", startsAt: "2027-02-28T23:00:00.000Z", endsAt: "2027-03-14T23:00:00.000Z" },
+                },
+              ],
+            },
+          ]),
+          "422": errors("Key reused for another request", [{ message: "This Idempotency-Key was already used for a different request", code: "IDEMPOTENCY_KEY_REUSED" }]),
+        },
+        { ...adminOnly(), "503": [{ message: "The catalogue is busy; retry shortly", code: "SALE_BUSY", retryAfterSeconds: 2 }] },
+      ),
+    }),
+  },
+  "/api/admin/service-sales/{saleId}": {
+    patch: op({
+      operationId: "updateServiceSale",
+      tags: ["Admin: seasonal sales"],
+      summary: "Change the price and/or the dates of a sale that has not started",
+      description: "Only a scheduled sale (its start still to come); a sale that has started cannot be changed, only ended (`409 SALE_ALREADY_STARTED`, then `POST …/end`). Any of `salePriceCents`, `startsOn`, `endsOn`; the others keep their values. The result is checked like a new sale (`400`: `startsOn` today or later, `startsOn` ≤ `endsOn`, price below the regular price, service not archived; `409 SALE_OVERLAP` with another sale of the service). Existing bookings keep their price. Repeating a request changes nothing (`changed: false`). Verified administrator only.",
+      security: PROTECTED,
+      parameters: [saleIdParam],
+      requestBody: { required: true, content: json(input(updateSaleSchema), { endsOn: "2027-03-21" }) },
+      responses: withAuth(
+        {
+          "200": ok("The sale now", ref("AdminSaleUpdateResult"), {
+            timeZone: "Europe/Paris",
+            sale: { ...SALE_EXAMPLE, endsOn: "2027-03-21", endsAt: "2027-03-21T23:00:00.000Z", updatedAt: "2027-03-05T09:00:00.000Z" },
+            changed: true,
+          }),
+          "400": errors("Invalid body", [validation("endsOn"), INVALID_JSON]),
+          "404": errors("No such sale", [{ message: "Sale not found", code: "SALE_NOT_FOUND" }]),
+          "409": errors("Already started, or another sale of the service in the period", [
+            { message: "This sale has already started: it can only be ended", code: "SALE_ALREADY_STARTED", saleStatus: "active" },
+            { message: "A service already has a sale in this period", code: "SALE_OVERLAP" },
+          ]),
+        },
+        { ...adminOnly(), "503": [{ message: "The catalogue is busy; retry shortly", code: "SALE_BUSY", retryAfterSeconds: 2 }] },
+      ),
+    }),
+    delete: op({
+      operationId: "deleteServiceSale",
+      tags: ["Admin: seasonal sales"],
+      summary: "Delete a sale that has not started",
+      description: "Only a scheduled sale (its start still to come); a started one is `409 SALE_ALREADY_STARTED` (end it instead). Bookings already made keep their price. Verified administrator only.",
+      security: PROTECTED,
+      parameters: [saleIdParam],
+      responses: withAuth(
+        {
+          "200": ok("Deleted", ref("AdminSaleDeleted"), { id: SALE_ID, deleted: true }),
+          "404": errors("No such sale", [{ message: "Sale not found", code: "SALE_NOT_FOUND" }]),
+          "409": errors("Already started", [
+            { message: "This sale has already started: it can only be ended", code: "SALE_ALREADY_STARTED", saleStatus: "active" },
+          ]),
+        },
+        { ...adminOnly(), "503": [{ message: "The catalogue is busy; retry shortly", code: "SALE_BUSY", retryAfterSeconds: 2 }] },
+      ),
+    }),
+  },
+  "/api/admin/service-sales/{saleId}/end": {
+    post: op({
+      operationId: "endServiceSale",
+      tags: ["Admin: seasonal sales"],
+      summary: "End (cancel) a running sale now",
+      description: "Only an active sale: `endsAt` and `endedEarlyAt` become now; bookings created from now on get the regular price, bookings already made keep their price. The confirmation step is the frontend's. A sale that has not started or is over: `409 SALE_NOT_ACTIVE` (delete a scheduled one instead). No body. Verified administrator only.",
+      security: PROTECTED,
+      parameters: [saleIdParam],
+      responses: withAuth(
+        {
+          "200": ok("The sale now", ref("AdminSaleResult"), {
+            timeZone: "Europe/Paris",
+            sale: { ...SALE_EXAMPLE, endsOn: "2027-03-05", endsAt: "2027-03-05T10:00:00.000Z", status: "finished", endedEarlyAt: "2027-03-05T10:00:00.000Z", updatedAt: "2027-03-05T10:00:00.000Z" },
+          }),
+          "404": errors("No such sale", [{ message: "Sale not found", code: "SALE_NOT_FOUND" }]),
+          "409": errors("Not running", [{ message: "Only a sale that is running can be ended", code: "SALE_NOT_ACTIVE", saleStatus: "scheduled" }]),
+        },
+        { ...adminOnly(), "503": [{ message: "The catalogue is busy; retry shortly", code: "SALE_BUSY", retryAfterSeconds: 2 }] },
+      ),
+    }),
+  },
   "/api/admin/schedule/blocks": {
     get: op({
       operationId: "listScheduleBlocks",
@@ -1424,6 +1610,7 @@ export const buildOpenApiDocument = (): OpenApiDocument => ({
     { name: "Admin: bookings", description: "All bookings (verified administrator)" },
     { name: "Gift card requests", description: "A client asks the studio for a gift card, handled by hand (Firebase ID token)" },
     { name: "Admin: gift card requests", description: "Gift card requests and their status (verified administrator)" },
+    { name: "Admin: seasonal sales", description: "Services with their regular prices and seasonal sales (verified administrator)" },
   ],
   paths: paths(),
   components: {

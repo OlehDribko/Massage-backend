@@ -1,5 +1,6 @@
 import type { AdminNotificationStatus, ClientNotificationStatus } from "../../notifications/status.js";
 import type { BookingRules } from "../schedule/booking-rules.js";
+import { storedBookingPrice } from "../catalog/pricing.js";
 import type { WorkingTime } from "../schedule/working-time.js";
 import { cancellationAllowed, phaseOf, rescheduleAllowed, rescheduleDeadline, type BookingPhase } from "./booking.rules.js";
 import type { BookingWithClient } from "./booking.service.js";
@@ -19,8 +20,23 @@ type BookingViewBase = {
   timeZone: string;
   startsAt: string;
   endsAt: string;
-  /** Snapshot taken when the booking was created; never changed afterwards. */
-  service: { id: string; name: string; durationMinutes: number; priceCents: number; currency: string };
+  /**
+   * Snapshot taken when the booking was created; never changed afterwards
+   * (rescheduling, changes of sales or of the catalogue). priceCents is what
+   * the visit costs: the sale price when a seasonal sale covered its start
+   * at booking time (then salePriceCents = priceCents and regularPriceCents
+   * is the crossed-out price), otherwise the regular price.
+   */
+  service: {
+    id: string;
+    name: string;
+    durationMinutes: number;
+    priceCents: number;
+    regularPriceCents: number;
+    /** The sale price applied to this visit, or null. */
+    salePriceCents: number | null;
+    currency: string;
+  };
   /** Paid at the studio; there is no online payment. */
   payment: "on_site";
   cancellation: { by: "client" | "admin"; at: string; reason: string | null } | null;
@@ -63,6 +79,7 @@ export type AdminBookingView = BookingViewBase & {
 
 /** Base view; allowedActions.reschedule is set by the client view (the admin never reschedules). */
 const toBaseView = (booking: BookingWithClient, now: Date, rules: BookingRules): BookingViewBase => {
+  const price = storedBookingPrice(booking);
   const active = booking.status === "confirmed";
   const history: BookingHistoryEntry[] = [
     { type: "created", at: booking.createdAt.toISOString() },
@@ -90,7 +107,9 @@ const toBaseView = (booking: BookingWithClient, now: Date, rules: BookingRules):
       id: booking.serviceId,
       name: booking.serviceName,
       durationMinutes: booking.durationMinutes,
-      priceCents: booking.priceCents,
+      priceCents: price.priceCents,
+      regularPriceCents: price.regularPriceCents,
+      salePriceCents: price.salePriceCents,
       currency: booking.currency,
     },
     payment: "on_site",
