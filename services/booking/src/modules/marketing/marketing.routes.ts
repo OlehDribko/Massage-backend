@@ -95,5 +95,18 @@ export const createMarketingRouter = (service: MarketingService): Router => {
     }),
   );
 
+  // One-click unsubscribe (RFC 8058): the URL of the List-Unsubscribe header
+  // of campaign emails. Mail clients POST to it without any page; the token
+  // in the query is the authority, the body (List-Unsubscribe=One-Click,
+  // form-encoded) is not needed and not parsed.
+  router.post("/subscriptions/unsubscribe/one-click", async (req, res) => {
+    const parsed = actionTokenSchema.safeParse({ token: req.query.token });
+    if (!parsed.success) {
+      throw new AppError(400, "Invalid or expired link", { code: "INVALID_ACTION_TOKEN" });
+    }
+    await service.unsubscribeByToken(parsed.data.token);
+    res.status(200).json({ code: "UNSUBSCRIBED", message: "You will no longer receive marketing emails." });
+  });
+
   return router;
 };

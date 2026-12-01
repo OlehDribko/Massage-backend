@@ -141,6 +141,7 @@ describe("loadConfig", () => {
       actionTokenSecret: ACTION_SECRET,
       frontendUrl: "http://localhost:5173",
       recipientAllowlist: null,
+      campaigns: { dailyLimit: 150, postalAddress: null, contact: null, publicApiUrl: null, bookingUrl: "http://localhost:5173" },
     });
     expect(config.cors).toEqual({ origins: ["http://localhost:5173"], patterns: [] });
   });

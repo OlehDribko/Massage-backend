@@ -141,6 +141,30 @@ const marketingEnvSchema = z.object({
   FRONTEND_URL: httpUrlSchema,
 });
 
+export const DEFAULT_CAMPAIGN_DAILY_LIMIT = 150;
+/** Brevo's free plan allows 300 emails a day, transactional emails included. */
+export const MAX_CAMPAIGN_DAILY_LIMIT = 300;
+
+const campaignEnvSchema = z.object({
+  MARKETING_CAMPAIGN_DAILY_LIMIT: optionalNonEmpty.pipe(
+    z
+      .string()
+      .regex(/^\d{1,3}$/, `must be an integer from 1 to ${String(MAX_CAMPAIGN_DAILY_LIMIT)}`)
+      .transform(Number)
+      .pipe(z.number().int().min(1, "must be at least 1").max(MAX_CAMPAIGN_DAILY_LIMIT, `must be at most ${String(MAX_CAMPAIGN_DAILY_LIMIT)}`))
+      .optional(),
+  ),
+  MARKETING_SENDER_ADDRESS: optionalNonEmpty.pipe(z.string().max(300, "must be at most 300 characters").optional()),
+  MARKETING_SENDER_CONTACT: optionalNonEmpty.pipe(z.string().max(200, "must be at most 200 characters").optional()),
+  PUBLIC_API_URL: optionalNonEmpty.pipe(
+    z
+      .string()
+      .refine((value) => URL.canParse(value) && new URL(value).protocol === "https:" && new URL(value).pathname === "/", "must be an https:// origin")
+      .optional(),
+  ),
+  MARKETING_BOOKING_URL: optionalNonEmpty.pipe(httpUrlSchema.optional()),
+});
+
 // Only the fields the Admin SDK needs; other keys of the JSON key file are ignored.
 const serviceAccountSchema = z.object({
   type: z.literal("service_account", { error: "must be a service account key (type service_account)" }),
@@ -150,6 +174,26 @@ const serviceAccountSchema = z.object({
     .string()
     .refine((value) => value.includes("-----BEGIN PRIVATE KEY-----"), "private_key must be a PEM private key"),
 });
+
+/**
+ * Seasonal offers emails (docs/marketing-campaigns.md). Read with marketing;
+ * sending also needs the notifications worker (ENABLE_BOOKING_NOTIFICATIONS).
+ */
+export type CampaignConfig = {
+  /** MARKETING_CAMPAIGN_DAILY_LIMIT: campaign emails per Paris day, all campaigns together (default 150). */
+  dailyLimit: number;
+  /** MARKETING_SENDER_ADDRESS: postal address of the studio in the signature; required to send. */
+  postalAddress: string | null;
+  /** MARKETING_SENDER_CONTACT: contact line of the signature (phone, email); required to send. */
+  contact: string | null;
+  /**
+   * PUBLIC_API_URL: public https origin of this API, for the one-click
+   * unsubscribe URL of List-Unsubscribe (RFC 8058); required to send.
+   */
+  publicApiUrl: string | null;
+  /** MARKETING_BOOKING_URL: target of the "Réserver" button; default FRONTEND_URL. */
+  bookingUrl: string;
+};
 
 export type MarketingConfig = {
   brevoApiKey: string;
@@ -163,6 +207,7 @@ export type MarketingConfig = {
    * email. null (not set, production): no restriction.
    */
   recipientAllowlist: ReadonlySet<string> | null;
+  campaigns: CampaignConfig;
 };
 
 export type FirebaseCredentials =
@@ -442,6 +487,16 @@ const loadMarketingConfig = (
   if (!allowlist.ok) {
     return allowlist;
   }
+  const campaigns = campaignEnvSchema.safeParse({
+    MARKETING_CAMPAIGN_DAILY_LIMIT: env.MARKETING_CAMPAIGN_DAILY_LIMIT,
+    MARKETING_SENDER_ADDRESS: env.MARKETING_SENDER_ADDRESS,
+    MARKETING_SENDER_CONTACT: env.MARKETING_SENDER_CONTACT,
+    PUBLIC_API_URL: env.PUBLIC_API_URL,
+    MARKETING_BOOKING_URL: env.MARKETING_BOOKING_URL,
+  });
+  if (!campaigns.success) {
+    return { ok: false, errors: formatIssues(campaigns.error.issues) };
+  }
 
   return {
     ok: true,
@@ -452,6 +507,13 @@ const loadMarketingConfig = (
       actionTokenSecret: parsed.data.ACTION_TOKEN_SECRET,
       frontendUrl: parsed.data.FRONTEND_URL,
       recipientAllowlist: allowlist.value,
+      campaigns: {
+        dailyLimit: campaigns.data.MARKETING_CAMPAIGN_DAILY_LIMIT ?? DEFAULT_CAMPAIGN_DAILY_LIMIT,
+        postalAddress: campaigns.data.MARKETING_SENDER_ADDRESS ?? null,
+        contact: campaigns.data.MARKETING_SENDER_CONTACT ?? null,
+        publicApiUrl: campaigns.data.PUBLIC_API_URL === undefined ? null : new URL(campaigns.data.PUBLIC_API_URL).origin,
+        bookingUrl: campaigns.data.MARKETING_BOOKING_URL ?? parsed.data.FRONTEND_URL,
+      },
     },
   };
 };

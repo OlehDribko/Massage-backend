@@ -3,7 +3,7 @@
   "info": {
     "title": "Massage booking API",
     "version": "1.0.0",
-    "description": "Booking API of the massage studio (modular monolith, one application). All payloads are JSON.\n\n## Try it out runs real operations\n\"Try it out\" sends real requests to **this server**, in the environment you opened the page from: bookings are created, profiles and schedules change, emails can be sent. Use test accounts and test data.\n\n## Sign-in happens in Firebase, not in this API\nGoogle, email/password and anonymous (guest) sign-in are done by the frontend with the **Firebase Authentication client SDK**. This API has no sign-in, sign-up or password routes. It only receives the resulting **Firebase ID token** in `Authorization: Bearer <token>` and verifies it on every request (signature, project, expiry, revocation, disabled account).\n\nTo try protected operations: obtain an ID token from your own Firebase session in the frontend (`await auth.currentUser.getIdToken()`), click **Authorize** and paste it. ID tokens expire after about an hour. The page does not keep the token after a reload. Never paste tokens of other people.\n\n## Who may do what\n- **Public** (no token): catalogue, availability, health, the marketing subscription form and its email links. A token sent to a public route is ignored.\n- **Guest**: Firebase anonymous session. Has a profile (`POST /api/me/sync`), sees and cancels own bookings, but **cannot book** (`BOOKING_NOT_READY` with `anonymous_session`).\n- **Registered client**: role `client`, not anonymous. To book or reschedule, the email must be verified and the profile needs a name and a phone (`bookingReadiness.blockers` lists what is missing).\n- **Gift card requests** (`POST /api/gift-card-requests`): the same profile requirements as booking (`GIFT_CARD_REQUEST_NOT_READY` with the same `blockers`); guests cannot submit.\n- **Administrator**: role `admin` (assigned by the owner with a command, never through the API), not anonymous, **verified email**. Only administrators use `/api/admin`; they do not book for themselves.\n- **Deleting the account** (`DELETE /api/me`): registered clients only, once nothing is pending (no booking that has not ended, no open gift card request). Afterwards the identity gets `403 ACCOUNT_DELETED` (or `401` once Firebase has deleted the user) everywhere.\n\nRoutes under `/api/me`, `/api/bookings`, `/api/gift-card-requests` and `/api/admin` exist only when Firebase is configured on the server; `/api/marketing` and `POST /api/me/marketing/subscription` only when marketing is enabled (otherwise `404 NOT_FOUND`).\n\n## Money\nInteger **euro cents**, currency `EUR` (8500 = 85,00 €).\n- **Seasonal sales** (\"Offre de saison\"): a lower price of one service for a period of Paris dates, inclusive (00:00 of the first date to 24:00 of the last). At most one sale of a service at any moment. Managed by the admin (`/api/admin/service-sales`).\n- **The price is fixed when the booking is created**: if a sale existing at that moment covers the visit's start, the booking gets the sale price, otherwise the regular price. It is stored in the booking; rescheduling and later changes of sales (created, changed, ended, deleted) or of the catalogue never change it. Booking views: `service.priceCents` (what the visit costs), `service.regularPriceCents` (regular price when booked; show it crossed out when a sale applies), `service.salePriceCents` (the sale price applied, or `null`). Emails use the booking's price.\n- Catalogue: `priceCents` — regular price; `effectivePriceCents`, `salePriceCents`, `saleEndsAt` — for a visit starting **now** (`salePriceCents` and `saleEndsAt` only while a sale is active, otherwise `null`; exactly at `saleEndsAt` the regular price applies); `sales` — active and upcoming sales within the booking horizon, to show the price of the chosen day.\n- Prices in requests are not accepted.\n\n## Time\n- Requests: instants in ISO 8601 **with an offset** (`2027-03-02T08:00:00Z` or `2027-03-02T09:00:00+01:00`). Responses: UTC (`…Z`).\n- Business time zone: **Europe/Paris** (summer and winter time). Local dates are `YYYY-MM-DD`, local times `HH:MM`.\n- One minimum break of **15 minutes** between two sessions.\n- **Grid of starts:** every 15 minutes from the start of a free stretch: the start of a working interval, or the end of the previous session plus the break. The session must fit in the working interval (the break after the last session need not).\n- **Latest start 19:00** local time (inclusive).\n- **Working time** = the working intervals of the schedule (weekly rules or the exception of a date) minus closed dates and calendar blocks. Nights, non-working hours, days off and closed dates do not count; other clients' bookings do not reduce it.\n- A new start (booking or rescheduling) needs at least **2 h of working time** between now and the start (exactly 2 h is enough; otherwise `SLOT_UNAVAILABLE` `too_soon`) and must be before the end of the local day **today + 45 days**. Example with a 09:00–19:00 schedule: at 18:00 the earliest start is 10:00 the next working day.\n- **Rescheduling** by the client follows **the same rule**: allowed while the current start could still be booked as a new one, i.e. at least **2 h of working time** remain before it (exactly 2 h is enough). `deadlines.rescheduleUntil` is the last such moment, **inclusive** (possible while now ≤ it); `deadlines.cancelUntil` is exclusive (now < it). The service and the agreed price stay.\n- **Cancelling** (client or admin) only **before the start**.\n\n## Idempotency-Key\nRequired on `POST /api/bookings`, `POST /api/gift-card-requests` and `POST /api/admin/schedule/blocks` (the same rules; below for bookings; for blocks see that operation): 8–128 characters `[A-Za-z0-9_-]` (a UUID fits), one per booking attempt of the client. A repeat with the same key and the same request returns the original booking (`200`, header `Idempotent-Replayed: true`) with its original price, even after a sale has ended; no second booking or event. The same key with a different request is `422 IDEMPOTENCY_KEY_REUSED`. Rescheduling and cancelling are idempotent without a key: a repeat answers `changed: false`.\n\n## Email status\nBooking emails are separate from the booking status. `accepted` means **accepted by the email provider for sending, not delivered to the mailbox**. A failed email never cancels or changes the booking.\n\n## retryAfterSeconds\n- In errors (also the `Retry-After` header, and in the message): `AUTH_UNAVAILABLE` (5 s), `CALENDAR_BUSY` (2 s), `ACCOUNT_DELETION_BUSY` (2 s), `GIFT_CARD_REQUEST_BUSY` (2 s), `GIFT_CARD_REQUEST_LIMIT_REACHED` (until the oldest of the client's requests of the last 24 h is 24 h old), `CONFIRMATION_EMAIL_NOT_SENT`: the remaining resend block of the address after a provider rate limit (until the provider's Retry-After, or 10 minutes), otherwise 60 s. A retry before that sends nothing and answers `no_action`.\n- In `POST /api/me/marketing/subscription` with `outcome: \"no_action\"`: seconds until \"send again\" may send a new confirmation email (10-minute interval after a sent email; after a provider rate limit, until the provider's Retry-After).\n\n## Errors\n`{ \"message\": \"…\", \"code\": \"…\" }` plus fields of some codes (`errors`, `blockers`, `reason`, `retryAfterSeconds`, `currentConsentTextVersion`, `conflicts`, `activeBookings`, `openGiftCardRequests`). Unknown fields in request bodies are rejected (`400 VALIDATION_FAILED`). Malformed JSON: `400 INVALID_JSON`; body over 16 kB: `413 PAYLOAD_TOO_LARGE`; unknown route: `404 NOT_FOUND`."
+    "description": "Booking API of the massage studio (modular monolith, one application). All payloads are JSON.\n\n## Try it out runs real operations\n\"Try it out\" sends real requests to **this server**, in the environment you opened the page from: bookings are created, profiles and schedules change, emails can be sent. Use test accounts and test data.\n\n## Sign-in happens in Firebase, not in this API\nGoogle, email/password and anonymous (guest) sign-in are done by the frontend with the **Firebase Authentication client SDK**. This API has no sign-in, sign-up or password routes. It only receives the resulting **Firebase ID token** in `Authorization: Bearer <token>` and verifies it on every request (signature, project, expiry, revocation, disabled account).\n\nTo try protected operations: obtain an ID token from your own Firebase session in the frontend (`await auth.currentUser.getIdToken()`), click **Authorize** and paste it. ID tokens expire after about an hour. The page does not keep the token after a reload. Never paste tokens of other people.\n\n## Who may do what\n- **Public** (no token): catalogue, availability, health, the marketing subscription form and its email links. A token sent to a public route is ignored.\n- **Guest**: Firebase anonymous session. Has a profile (`POST /api/me/sync`), sees and cancels own bookings, but **cannot book** (`BOOKING_NOT_READY` with `anonymous_session`).\n- **Registered client**: role `client`, not anonymous. To book or reschedule, the email must be verified and the profile needs a name and a phone (`bookingReadiness.blockers` lists what is missing).\n- **Gift card requests** (`POST /api/gift-card-requests`): the same profile requirements as booking (`GIFT_CARD_REQUEST_NOT_READY` with the same `blockers`); guests cannot submit.\n- **Administrator**: role `admin` (assigned by the owner with a command, never through the API), not anonymous, **verified email**. Only administrators use `/api/admin`; they do not book for themselves.\n- **Deleting the account** (`DELETE /api/me`): registered clients only, once nothing is pending (no booking that has not ended, no open gift card request). Afterwards the identity gets `403 ACCOUNT_DELETED` (or `401` once Firebase has deleted the user) everywhere.\n\nRoutes under `/api/me`, `/api/bookings`, `/api/gift-card-requests` and `/api/admin` exist only when Firebase is configured on the server; `/api/marketing` and `POST /api/me/marketing/subscription` only when marketing is enabled (otherwise `404 NOT_FOUND`).\n\n## Money\nInteger **euro cents**, currency `EUR` (8500 = 85,00 €).\n- **Seasonal sales** (\"Offre de saison\"): a lower price of one service for a period of Paris dates, inclusive (00:00 of the first date to 24:00 of the last). At most one sale of a service at any moment. Managed by the admin (`/api/admin/service-sales`).\n- **The price is fixed when the booking is created**: if a sale existing at that moment covers the visit's start, the booking gets the sale price, otherwise the regular price. It is stored in the booking; rescheduling and later changes of sales (created, changed, ended, deleted) or of the catalogue never change it. Booking views: `service.priceCents` (what the visit costs), `service.regularPriceCents` (regular price when booked; show it crossed out when a sale applies), `service.salePriceCents` (the sale price applied, or `null`). Emails use the booking's price.\n- Catalogue: `priceCents` — regular price; `effectivePriceCents`, `salePriceCents`, `saleEndsAt` — for a visit starting **now** (`salePriceCents` and `saleEndsAt` only while a sale is active, otherwise `null`; exactly at `saleEndsAt` the regular price applies); `sales` — active and upcoming sales within the booking horizon, to show the price of the chosen day.\n- Prices in requests are not accepted.\n\n## Time\n- Requests: instants in ISO 8601 **with an offset** (`2027-03-02T08:00:00Z` or `2027-03-02T09:00:00+01:00`). Responses: UTC (`…Z`).\n- Business time zone: **Europe/Paris** (summer and winter time). Local dates are `YYYY-MM-DD`, local times `HH:MM`.\n- One minimum break of **15 minutes** between two sessions.\n- **Grid of starts:** every 15 minutes from the start of a free stretch: the start of a working interval, or the end of the previous session plus the break. The session must fit in the working interval (the break after the last session need not).\n- **Latest start 19:00** local time (inclusive).\n- **Working time** = the working intervals of the schedule (weekly rules or the exception of a date) minus closed dates and calendar blocks. Nights, non-working hours, days off and closed dates do not count; other clients' bookings do not reduce it.\n- A new start (booking or rescheduling) needs at least **2 h of working time** between now and the start (exactly 2 h is enough; otherwise `SLOT_UNAVAILABLE` `too_soon`) and must be before the end of the local day **today + 45 days**. Example with a 09:00–19:00 schedule: at 18:00 the earliest start is 10:00 the next working day.\n- **Rescheduling** by the client follows **the same rule**: allowed while the current start could still be booked as a new one, i.e. at least **2 h of working time** remain before it (exactly 2 h is enough). `deadlines.rescheduleUntil` is the last such moment, **inclusive** (possible while now ≤ it); `deadlines.cancelUntil` is exclusive (now < it). The service and the agreed price stay.\n- **Cancelling** (client or admin) only **before the start**.\n\n## Idempotency-Key\nRequired on `POST /api/bookings`, `POST /api/gift-card-requests` and `POST /api/admin/schedule/blocks` (the same rules; below for bookings; for blocks see that operation): 8–128 characters `[A-Za-z0-9_-]` (a UUID fits), one per booking attempt of the client. A repeat with the same key and the same request returns the original booking (`200`, header `Idempotent-Replayed: true`) with its original price, even after a sale has ended; no second booking or event. The same key with a different request is `422 IDEMPOTENCY_KEY_REUSED`. Rescheduling and cancelling are idempotent without a key: a repeat answers `changed: false`.\n\n## Email status\nBooking emails are separate from the booking status. `accepted` means **accepted by the email provider for sending, not delivered to the mailbox**. A failed email never cancels or changes the booking.\n\n## retryAfterSeconds\n- In errors (also the `Retry-After` header, and in the message): `AUTH_UNAVAILABLE` (5 s), `CALENDAR_BUSY` (2 s), `ACCOUNT_DELETION_BUSY` (2 s), `GIFT_CARD_REQUEST_BUSY` (2 s), `GIFT_CARD_REQUEST_LIMIT_REACHED` (until the oldest of the client's requests of the last 24 h is 24 h old), `CONFIRMATION_EMAIL_NOT_SENT`: the remaining resend block of the address after a provider rate limit (until the provider's Retry-After, or 10 minutes), otherwise 60 s. A retry before that sends nothing and answers `no_action`.\n- In `POST /api/me/marketing/subscription` with `outcome: \"no_action\"`: seconds until \"send again\" may send a new confirmation email (10-minute interval after a sent email; after a provider rate limit, until the provider's Retry-After).\n\n## Errors\n`{ \"message\": \"…\", \"code\": \"…\" }` plus fields of some codes (`errors`, `blockers`, `reason`, `retryAfterSeconds`, `currentConsentTextVersion`, `conflicts`, `activeBookings`, `openGiftCardRequests`, `saleConflicts`, `saleStatus`, `campaignStatus`, `missingSettings`, `providerCode`). Unknown fields in request bodies are rejected (`400 VALIDATION_FAILED`). Malformed JSON: `400 INVALID_JSON`; body over 16 kB: `413 PAYLOAD_TOO_LARGE`; unknown route: `404 NOT_FOUND`."
   },
   "servers": [
     {
@@ -55,6 +55,10 @@
     {
       "name": "Admin: seasonal sales",
       "description": "Services with their regular prices and seasonal sales (verified administrator)"
+    },
+    {
+      "name": "Admin: offers emails",
+      "description": "Seasonal offers emails to confirmed subscribers (verified administrator; marketing enabled)"
     }
   ],
   "paths": {
@@ -2009,6 +2013,77 @@
                           "message": "Invalid input"
                         }
                       ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/marketing/subscriptions/unsubscribe/one-click": {
+      "post": {
+        "operationId": "unsubscribeOneClick",
+        "tags": [
+          "Marketing"
+        ],
+        "summary": "One-click unsubscribe (List-Unsubscribe-Post, RFC 8058)",
+        "description": "The URL of the `List-Unsubscribe` header of offers emails; mail clients POST to it directly (body `List-Unsubscribe=One-Click`, form-encoded, not required). The token in the query is the subscriber's unsubscribe token. Same answer whether or not the subscription exists. Not for the frontend: its page uses `POST /api/marketing/subscriptions/unsubscribe`. Public; only when marketing is enabled.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "description": "Unsubscribe token from the email's header",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "example": "<token>"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unsubscribed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": "UNSUBSCRIBED"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "code": "UNSUBSCRIBED",
+                  "message": "You will no longer receive marketing emails."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "INVALID_ACTION_TOKEN": {
+                    "value": {
+                      "message": "Invalid or expired link",
+                      "code": "INVALID_ACTION_TOKEN"
                     }
                   }
                 }
@@ -6120,6 +6195,1678 @@
         }
       }
     },
+    "/api/admin/marketing-campaigns": {
+      "get": {
+        "operationId": "listCampaigns",
+        "tags": [
+          "Admin: offers emails"
+        ],
+        "summary": "Offers emails with their statistics",
+        "description": "Newest first, with deliveries by status and today's use of the daily limit (`dailyLimit`, default 150 campaign emails per Paris day for all campaigns together). Verified administrator only; only when marketing is enabled.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Campaigns",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignList"
+                },
+                "example": {
+                  "dailyLimit": 150,
+                  "usedToday": 148,
+                  "campaigns": [
+                    {
+                      "id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d",
+                      "subject": "Les offres de mars",
+                      "intro": "Profitez de nos offres de saison.",
+                      "status": "sending",
+                      "saleIds": [
+                        "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+                      ],
+                      "offers": [
+                        {
+                          "saleId": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                          "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                          "serviceName": "Massage example",
+                          "durationMinutes": 60,
+                          "regularPriceCents": 8500,
+                          "salePriceCents": 6900,
+                          "startsOn": "2027-03-01",
+                          "endsOn": "2027-03-14",
+                          "startsAt": "2027-02-28T23:00:00.000Z",
+                          "endsAt": "2027-03-14T23:00:00.000Z"
+                        }
+                      ],
+                      "recipientsTotal": 420,
+                      "stats": {
+                        "queued": 270,
+                        "sent": 148,
+                        "failed": 0,
+                        "skipped": 2
+                      },
+                      "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                      "createdAt": "2027-02-25T09:00:00.000Z",
+                      "updatedAt": "2027-02-25T09:00:00.000Z",
+                      "launchedByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                      "launchedAt": "2027-03-01T08:00:00.000Z",
+                      "finishedAt": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Firebase cannot be reached to verify the token",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createCampaign",
+        "tags": [
+          "Admin: offers emails"
+        ],
+        "summary": "Create a draft offers email",
+        "description": "`subject` (one line, 1–150 characters) and `intro` (1–2000 characters; blank lines separate paragraphs) are the admin's text, in French; the email's title is always \"Offre de saison\". `saleIds`: 1–30 seasonal sales in the email's order; each must exist and not have ended (`400`, `errors[].field = [\"saleIds\", index]`). Nothing is sent. Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "subject": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 150
+                  },
+                  "intro": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "saleIds": {
+                    "minItems": 1,
+                    "maxItems": 30,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                },
+                "required": [
+                  "subject",
+                  "intro",
+                  "saleIds"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "subject": "Les offres de mars",
+                "intro": "Profitez de nos offres de saison.",
+                "saleIds": [
+                  "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Draft created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignResult"
+                },
+                "example": {
+                  "campaign": {
+                    "id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d",
+                    "subject": "Les offres de mars",
+                    "intro": "Profitez de nos offres de saison.",
+                    "status": "draft",
+                    "saleIds": [
+                      "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+                    ],
+                    "offers": [
+                      {
+                        "saleId": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                        "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                        "serviceName": "Massage example",
+                        "durationMinutes": 60,
+                        "regularPriceCents": 8500,
+                        "salePriceCents": 6900,
+                        "startsOn": "2027-03-01",
+                        "endsOn": "2027-03-14",
+                        "startsAt": "2027-02-28T23:00:00.000Z",
+                        "endsAt": "2027-03-14T23:00:00.000Z"
+                      }
+                    ],
+                    "recipientsTotal": 0,
+                    "stats": {
+                      "queued": 0,
+                      "sent": 0,
+                      "failed": 0,
+                      "skipped": 0
+                    },
+                    "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "createdAt": "2027-02-25T09:00:00.000Z",
+                    "updatedAt": "2027-02-25T09:00:00.000Z",
+                    "launchedByProfileId": null,
+                    "launchedAt": null,
+                    "finishedAt": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or sales",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "VALIDATION_FAILED": {
+                    "value": {
+                      "message": "Validation failed",
+                      "code": "VALIDATION_FAILED",
+                      "errors": [
+                        {
+                          "field": [
+                            "saleIds",
+                            0
+                          ],
+                          "message": "this sale has ended"
+                        }
+                      ]
+                    }
+                  },
+                  "INVALID_JSON": {
+                    "value": {
+                      "message": "Malformed JSON request body",
+                      "code": "INVALID_JSON"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Firebase cannot be reached to verify the token",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/marketing-campaigns/{campaignId}": {
+      "get": {
+        "operationId": "getCampaign",
+        "tags": [
+          "Admin: offers emails"
+        ],
+        "summary": "One offers email",
+        "description": "Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "campaignId",
+            "in": "path",
+            "required": true,
+            "description": "Campaign id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "example": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The campaign",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignResult"
+                },
+                "example": {
+                  "campaign": {
+                    "id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d",
+                    "subject": "Les offres de mars",
+                    "intro": "Profitez de nos offres de saison.",
+                    "status": "sending",
+                    "saleIds": [
+                      "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+                    ],
+                    "offers": [
+                      {
+                        "saleId": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                        "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                        "serviceName": "Massage example",
+                        "durationMinutes": 60,
+                        "regularPriceCents": 8500,
+                        "salePriceCents": 6900,
+                        "startsOn": "2027-03-01",
+                        "endsOn": "2027-03-14",
+                        "startsAt": "2027-02-28T23:00:00.000Z",
+                        "endsAt": "2027-03-14T23:00:00.000Z"
+                      }
+                    ],
+                    "recipientsTotal": 420,
+                    "stats": {
+                      "queued": 270,
+                      "sent": 148,
+                      "failed": 0,
+                      "skipped": 2
+                    },
+                    "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "createdAt": "2027-02-25T09:00:00.000Z",
+                    "updatedAt": "2027-02-25T09:00:00.000Z",
+                    "launchedByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "launchedAt": "2027-03-01T08:00:00.000Z",
+                    "finishedAt": null
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such campaign",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "CAMPAIGN_NOT_FOUND": {
+                    "value": {
+                      "message": "Campaign not found",
+                      "code": "CAMPAIGN_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Firebase cannot be reached to verify the token",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateCampaign",
+        "tags": [
+          "Admin: offers emails"
+        ],
+        "summary": "Change a draft",
+        "description": "Any of `subject`, `intro`, `saleIds` (replaces the list), with the checks of creating. Only a draft (`409 CAMPAIGN_NOT_DRAFT` otherwise). Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "campaignId",
+            "in": "path",
+            "required": true,
+            "description": "Campaign id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "example": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "subject": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 150
+                  },
+                  "intro": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "saleIds": {
+                    "minItems": 1,
+                    "maxItems": 30,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "example": {
+                "subject": "Nos offres de mars"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The draft now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignResult"
+                },
+                "example": {
+                  "campaign": {
+                    "id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d",
+                    "subject": "Nos offres de mars",
+                    "intro": "Profitez de nos offres de saison.",
+                    "status": "draft",
+                    "saleIds": [
+                      "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+                    ],
+                    "offers": [
+                      {
+                        "saleId": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                        "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                        "serviceName": "Massage example",
+                        "durationMinutes": 60,
+                        "regularPriceCents": 8500,
+                        "salePriceCents": 6900,
+                        "startsOn": "2027-03-01",
+                        "endsOn": "2027-03-14",
+                        "startsAt": "2027-02-28T23:00:00.000Z",
+                        "endsAt": "2027-03-14T23:00:00.000Z"
+                      }
+                    ],
+                    "recipientsTotal": 0,
+                    "stats": {
+                      "queued": 0,
+                      "sent": 0,
+                      "failed": 0,
+                      "skipped": 0
+                    },
+                    "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "createdAt": "2027-02-25T09:00:00.000Z",
+                    "updatedAt": "2027-02-25T09:00:00.000Z",
+                    "launchedByProfileId": null,
+                    "launchedAt": null,
+                    "finishedAt": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or sales",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "VALIDATION_FAILED": {
+                    "value": {
+                      "message": "Validation failed",
+                      "code": "VALIDATION_FAILED",
+                      "errors": [
+                        {
+                          "field": [
+                            "subject"
+                          ],
+                          "message": "Invalid input"
+                        }
+                      ]
+                    }
+                  },
+                  "INVALID_JSON": {
+                    "value": {
+                      "message": "Malformed JSON request body",
+                      "code": "INVALID_JSON"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such campaign",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "CAMPAIGN_NOT_FOUND": {
+                    "value": {
+                      "message": "Campaign not found",
+                      "code": "CAMPAIGN_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a draft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "CAMPAIGN_NOT_DRAFT": {
+                    "value": {
+                      "message": "Only a draft campaign can be changed or launched",
+                      "code": "CAMPAIGN_NOT_DRAFT",
+                      "campaignStatus": "sending"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Firebase cannot be reached to verify the token",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/marketing-campaigns/{campaignId}/preview": {
+      "get": {
+        "operationId": "previewCampaign",
+        "tags": [
+          "Admin: offers emails"
+        ],
+        "summary": "The email as subscribers would get it now",
+        "description": "Rendered HTML and text, the List-Unsubscribe headers and the offers shown (the linked sales that have not ended). The unsubscribe link is a placeholder that changes nothing; missing sender settings show as `[MARKETING_SENDER_ADDRESS]` etc. Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "campaignId",
+            "in": "path",
+            "required": true,
+            "description": "Campaign id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "example": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignPreview"
+                },
+                "example": {
+                  "subject": "Les offres de mars",
+                  "html": "<!doctype html>…",
+                  "text": "Offre de saison\n\nBonjour,\n…",
+                  "headers": {
+                    "List-Unsubscribe": "<https://api.example.invalid/api/marketing/subscriptions/unsubscribe/one-click?token=…>",
+                    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+                  },
+                  "offers": [
+                    {
+                      "saleId": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                      "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                      "serviceName": "Massage example",
+                      "durationMinutes": 60,
+                      "regularPriceCents": 8500,
+                      "salePriceCents": 6900,
+                      "startsOn": "2027-03-01",
+                      "endsOn": "2027-03-14",
+                      "startsAt": "2027-02-28T23:00:00.000Z",
+                      "endsAt": "2027-03-14T23:00:00.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such campaign",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "CAMPAIGN_NOT_FOUND": {
+                    "value": {
+                      "message": "Campaign not found",
+                      "code": "CAMPAIGN_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Firebase cannot be reached to verify the token",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/marketing-campaigns/{campaignId}/test": {
+      "post": {
+        "operationId": "sendCampaignTest",
+        "tags": [
+          "Admin: offers emails"
+        ],
+        "summary": "Send a test email to the admin's own address",
+        "description": "The email as it is now, subject prefixed `[Test]`, to the calling admin's email only, right away (outside the queue and the daily limit); its unsubscribe link changes nothing. Any status. In a test environment only to approved test addresses (`403 TEST_RECIPIENT_NOT_ALLOWED`). Needs the sender settings (`409 CAMPAIGN_SENDER_DETAILS_MISSING` with `missingSettings`). `502 CAMPAIGN_TEST_NOT_SENT` when the provider did not accept it. Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "campaignId",
+            "in": "path",
+            "required": true,
+            "description": "Campaign id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "example": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Accepted by the provider for sending",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sentTo": {
+                      "type": "string",
+                      "format": "email"
+                    }
+                  },
+                  "required": [
+                    "sentTo"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "sentTo": "admin@example.invalid"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such campaign",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "CAMPAIGN_NOT_FOUND": {
+                    "value": {
+                      "message": "Campaign not found",
+                      "code": "CAMPAIGN_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Sender settings missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "CAMPAIGN_SENDER_DETAILS_MISSING": {
+                    "value": {
+                      "message": "Campaign emails are not configured on this server",
+                      "code": "CAMPAIGN_SENDER_DETAILS_MISSING",
+                      "missingSettings": [
+                        "PUBLIC_API_URL"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Not accepted by the provider",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "CAMPAIGN_TEST_NOT_SENT": {
+                    "value": {
+                      "message": "The test email could not be sent; retry",
+                      "code": "CAMPAIGN_TEST_NOT_SENT",
+                      "providerCode": "provider_unavailable"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Firebase cannot be reached to verify the token",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/marketing-campaigns/{campaignId}/launch": {
+      "post": {
+        "operationId": "launchCampaign",
+        "tags": [
+          "Admin: offers emails"
+        ],
+        "summary": "Launch a draft (once)",
+        "description": "Queues one email per confirmed subscriber (`subscribed = true`; at most one per address and campaign) and starts sending. Only a draft: a second launch (double click, another tab) is `409 CAMPAIGN_NOT_DRAFT` and queues nothing more. Needs at least one offer that has not ended (`409 CAMPAIGN_NO_OFFERS`), the sender settings (`409 CAMPAIGN_SENDER_DETAILS_MISSING`) and the notifications worker on this server (`409 CAMPAIGN_SENDING_UNAVAILABLE`). Sending: at most the daily limit (default 150) per Paris day, the rest the next day automatically; who unsubscribed meanwhile is skipped; before each batch the offers are re-read and ended sales leave the email; with none left the campaign stops (`stopped_no_offers`). With no subscriber the campaign is `sent` at once. Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "campaignId",
+            "in": "path",
+            "required": true,
+            "description": "Campaign id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "example": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Launched",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignResult"
+                },
+                "example": {
+                  "campaign": {
+                    "id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d",
+                    "subject": "Les offres de mars",
+                    "intro": "Profitez de nos offres de saison.",
+                    "status": "sending",
+                    "saleIds": [
+                      "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+                    ],
+                    "offers": [
+                      {
+                        "saleId": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                        "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                        "serviceName": "Massage example",
+                        "durationMinutes": 60,
+                        "regularPriceCents": 8500,
+                        "salePriceCents": 6900,
+                        "startsOn": "2027-03-01",
+                        "endsOn": "2027-03-14",
+                        "startsAt": "2027-02-28T23:00:00.000Z",
+                        "endsAt": "2027-03-14T23:00:00.000Z"
+                      }
+                    ],
+                    "recipientsTotal": 420,
+                    "stats": {
+                      "queued": 420,
+                      "sent": 0,
+                      "failed": 0,
+                      "skipped": 0
+                    },
+                    "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "createdAt": "2027-02-25T09:00:00.000Z",
+                    "updatedAt": "2027-02-25T09:00:00.000Z",
+                    "launchedByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "launchedAt": "2027-03-01T08:00:00.000Z",
+                    "finishedAt": null
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such campaign",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "CAMPAIGN_NOT_FOUND": {
+                    "value": {
+                      "message": "Campaign not found",
+                      "code": "CAMPAIGN_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not launchable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "CAMPAIGN_NOT_DRAFT": {
+                    "value": {
+                      "message": "Only a draft campaign can be changed or launched",
+                      "code": "CAMPAIGN_NOT_DRAFT",
+                      "campaignStatus": "sending"
+                    }
+                  },
+                  "CAMPAIGN_NO_OFFERS": {
+                    "value": {
+                      "message": "The campaign has no running or upcoming offer",
+                      "code": "CAMPAIGN_NO_OFFERS"
+                    }
+                  },
+                  "CAMPAIGN_SENDER_DETAILS_MISSING": {
+                    "value": {
+                      "message": "Campaign emails are not configured on this server",
+                      "code": "CAMPAIGN_SENDER_DETAILS_MISSING",
+                      "missingSettings": [
+                        "MARKETING_SENDER_ADDRESS"
+                      ]
+                    }
+                  },
+                  "CAMPAIGN_SENDING_UNAVAILABLE": {
+                    "value": {
+                      "message": "Campaign emails cannot be sent from this server (booking notifications are off)",
+                      "code": "CAMPAIGN_SENDING_UNAVAILABLE"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Firebase cannot be reached to verify the token",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/marketing-campaigns/{campaignId}/cancel": {
+      "post": {
+        "operationId": "cancelCampaign",
+        "tags": [
+          "Admin: offers emails"
+        ],
+        "summary": "Cancel a draft or the rest of the queue",
+        "description": "A draft or a campaign being sent becomes `cancelled`; queued emails not being sent at this moment are skipped (an email already handed to the provider stays sent). A finished campaign: `409 CAMPAIGN_ALREADY_FINISHED`. Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "campaignId",
+            "in": "path",
+            "required": true,
+            "description": "Campaign id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "example": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignResult"
+                },
+                "example": {
+                  "campaign": {
+                    "id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d",
+                    "subject": "Les offres de mars",
+                    "intro": "Profitez de nos offres de saison.",
+                    "status": "cancelled",
+                    "saleIds": [
+                      "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+                    ],
+                    "offers": [
+                      {
+                        "saleId": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+                        "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                        "serviceName": "Massage example",
+                        "durationMinutes": 60,
+                        "regularPriceCents": 8500,
+                        "salePriceCents": 6900,
+                        "startsOn": "2027-03-01",
+                        "endsOn": "2027-03-14",
+                        "startsAt": "2027-02-28T23:00:00.000Z",
+                        "endsAt": "2027-03-14T23:00:00.000Z"
+                      }
+                    ],
+                    "recipientsTotal": 420,
+                    "stats": {
+                      "queued": 0,
+                      "sent": 148,
+                      "failed": 0,
+                      "skipped": 272
+                    },
+                    "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "createdAt": "2027-02-25T09:00:00.000Z",
+                    "updatedAt": "2027-02-25T09:00:00.000Z",
+                    "launchedByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "launchedAt": "2027-03-01T08:00:00.000Z",
+                    "finishedAt": "2027-03-02T09:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such campaign",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "CAMPAIGN_NOT_FOUND": {
+                    "value": {
+                      "message": "Campaign not found",
+                      "code": "CAMPAIGN_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already finished",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "CAMPAIGN_ALREADY_FINISHED": {
+                    "value": {
+                      "message": "This campaign is already finished",
+                      "code": "CAMPAIGN_ALREADY_FINISHED",
+                      "campaignStatus": "sent"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Firebase cannot be reached to verify the token",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/service-sales/{saleId}/end": {
       "post": {
         "operationId": "endServiceSale",
@@ -9886,6 +11633,28 @@
               "additionalProperties": false
             }
           },
+          "campaignStatus": {
+            "description": "CAMPAIGN_NOT_DRAFT, CAMPAIGN_ALREADY_FINISHED: the campaign's current status",
+            "type": "string",
+            "enum": [
+              "draft",
+              "sending",
+              "sent",
+              "cancelled",
+              "stopped_no_offers"
+            ]
+          },
+          "missingSettings": {
+            "description": "CAMPAIGN_SENDER_DETAILS_MISSING: server settings to set (MARKETING_SENDER_ADDRESS, MARKETING_SENDER_CONTACT, PUBLIC_API_URL)",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "providerCode": {
+            "description": "CAMPAIGN_TEST_NOT_SENT: fixed code of the provider failure",
+            "type": "string"
+          },
           "saleStatus": {
             "description": "SALE_NOT_ACTIVE, SALE_ALREADY_STARTED (change or delete of a sale that has started): the sale's current status",
             "type": "string",
@@ -12480,6 +14249,305 @@
         "required": [
           "id",
           "deleted"
+        ],
+        "additionalProperties": false
+      },
+      "CampaignOffer": {
+        "type": "object",
+        "properties": {
+          "saleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "serviceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "serviceName": {
+            "type": "string"
+          },
+          "durationMinutes": {
+            "type": "integer"
+          },
+          "regularPriceCents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The service's regular price now (crossed out in the email)"
+          },
+          "salePriceCents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Integer euro cents"
+          },
+          "startsOn": {
+            "type": "string",
+            "format": "date",
+            "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+            "examples": [
+              "2027-03-02"
+            ]
+          },
+          "endsOn": {
+            "type": "string",
+            "format": "date",
+            "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+            "examples": [
+              "2027-03-02"
+            ]
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Moment in UTC, ISO 8601 with Z",
+            "examples": [
+              "2027-03-02T08:00:00.000Z"
+            ]
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Moment in UTC, ISO 8601 with Z",
+            "examples": [
+              "2027-03-02T08:00:00.000Z"
+            ]
+          }
+        },
+        "required": [
+          "saleId",
+          "serviceId",
+          "serviceName",
+          "durationMinutes",
+          "regularPriceCents",
+          "salePriceCents",
+          "startsOn",
+          "endsOn",
+          "startsAt",
+          "endsAt"
+        ],
+        "additionalProperties": false
+      },
+      "Campaign": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Subject of the email (the admin's text, one line, 1–150 characters)"
+          },
+          "intro": {
+            "type": "string",
+            "description": "Introduction (the admin's text, 1–2000 characters; blank lines separate paragraphs)"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "sending",
+              "sent",
+              "cancelled",
+              "stopped_no_offers"
+            ]
+          },
+          "saleIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Linked seasonal sales, in the email's order (ended ones included)"
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CampaignOffer"
+            },
+            "description": "What the email shows now: the linked sales that have not ended"
+          },
+          "recipientsTotal": {
+            "type": "integer",
+            "description": "Confirmed subscribers queued at launch (0 before)"
+          },
+          "stats": {
+            "type": "object",
+            "properties": {
+              "queued": {
+                "type": "integer"
+              },
+              "sent": {
+                "type": "integer"
+              },
+              "failed": {
+                "type": "integer"
+              },
+              "skipped": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "queued",
+              "sent",
+              "failed",
+              "skipped"
+            ],
+            "additionalProperties": false,
+            "description": "Deliveries by status (sent = accepted by the provider, not delivered)"
+          },
+          "createdByProfileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Moment in UTC, ISO 8601 with Z",
+            "examples": [
+              "2027-03-02T08:00:00.000Z"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Moment in UTC, ISO 8601 with Z",
+            "examples": [
+              "2027-03-02T08:00:00.000Z"
+            ]
+          },
+          "launchedByProfileId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "launchedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "Moment in UTC, ISO 8601 with Z",
+                "examples": [
+                  "2027-03-02T08:00:00.000Z"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "Moment in UTC, ISO 8601 with Z",
+                "examples": [
+                  "2027-03-02T08:00:00.000Z"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "subject",
+          "intro",
+          "status",
+          "saleIds",
+          "offers",
+          "recipientsTotal",
+          "stats",
+          "createdByProfileId",
+          "createdAt",
+          "updatedAt",
+          "launchedByProfileId",
+          "launchedAt",
+          "finishedAt"
+        ],
+        "additionalProperties": false
+      },
+      "CampaignList": {
+        "type": "object",
+        "properties": {
+          "dailyLimit": {
+            "type": "integer",
+            "description": "Campaign emails per Paris day, all campaigns (MARKETING_CAMPAIGN_DAILY_LIMIT)"
+          },
+          "usedToday": {
+            "type": "integer",
+            "description": "Accepted today plus being sent now"
+          },
+          "campaigns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Campaign"
+            },
+            "description": "Newest first"
+          }
+        },
+        "required": [
+          "dailyLimit",
+          "usedToday",
+          "campaigns"
+        ],
+        "additionalProperties": false
+      },
+      "CampaignResult": {
+        "type": "object",
+        "properties": {
+          "campaign": {
+            "$ref": "#/components/schemas/Campaign"
+          }
+        },
+        "required": [
+          "campaign"
+        ],
+        "additionalProperties": false
+      },
+      "CampaignPreview": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "html": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "headers": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "List-Unsubscribe and List-Unsubscribe-Post"
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CampaignOffer"
+            }
+          }
+        },
+        "required": [
+          "subject",
+          "html",
+          "text",
+          "headers",
+          "offers"
         ],
         "additionalProperties": false
       },

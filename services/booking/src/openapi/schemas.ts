@@ -70,6 +70,15 @@ export const errorSchema = z
       )
       .optional()
       .meta({ description: "SALE_OVERLAP: existing sales whose period overlaps the requested one (at most one sale per service at any moment)" }),
+    campaignStatus: z
+      .enum(["draft", "sending", "sent", "cancelled", "stopped_no_offers"])
+      .optional()
+      .meta({ description: "CAMPAIGN_NOT_DRAFT, CAMPAIGN_ALREADY_FINISHED: the campaign's current status" }),
+    missingSettings: z
+      .array(z.string())
+      .optional()
+      .meta({ description: "CAMPAIGN_SENDER_DETAILS_MISSING: server settings to set (MARKETING_SENDER_ADDRESS, MARKETING_SENDER_CONTACT, PUBLIC_API_URL)" }),
+    providerCode: z.string().optional().meta({ description: "CAMPAIGN_TEST_NOT_SENT: fixed code of the provider failure" }),
     saleStatus: z
       .enum(["scheduled", "active", "finished"])
       .optional()
@@ -454,6 +463,64 @@ export const adminGiftCardRequestListSchema = z
     giftCardRequests: z.array(adminGiftCardRequestSchema).meta({ description: "Newest first" }),
   })
   .meta({ id: "AdminGiftCardRequestList" });
+
+// --- Admin seasonal offers emails ------------------------------------------------
+
+export const campaignOfferSchema = z
+  .strictObject({
+    saleId: uuid,
+    serviceId: uuid,
+    serviceName: z.string(),
+    durationMinutes: z.int(),
+    regularPriceCents: cents.meta({ description: "The service's regular price now (crossed out in the email)" }),
+    salePriceCents: cents,
+    startsOn: localDate,
+    endsOn: localDate,
+    startsAt: instant,
+    endsAt: instant,
+  })
+  .meta({ id: "CampaignOffer" });
+
+export const campaignSchema = z
+  .strictObject({
+    id: uuid,
+    subject: z.string().meta({ description: "Subject of the email (the admin's text, one line, 1–150 characters)" }),
+    intro: z.string().meta({ description: "Introduction (the admin's text, 1–2000 characters; blank lines separate paragraphs)" }),
+    status: z.enum(["draft", "sending", "sent", "cancelled", "stopped_no_offers"]),
+    saleIds: z.array(uuid).meta({ description: "Linked seasonal sales, in the email's order (ended ones included)" }),
+    offers: z.array(campaignOfferSchema).meta({ description: "What the email shows now: the linked sales that have not ended" }),
+    recipientsTotal: z.int().meta({ description: "Confirmed subscribers queued at launch (0 before)" }),
+    stats: z
+      .strictObject({ queued: z.int(), sent: z.int(), failed: z.int(), skipped: z.int() })
+      .meta({ description: "Deliveries by status (sent = accepted by the provider, not delivered)" }),
+    createdByProfileId: uuid,
+    createdAt: instant,
+    updatedAt: instant,
+    launchedByProfileId: uuid.nullable(),
+    launchedAt: instant.nullable(),
+    finishedAt: instant.nullable(),
+  })
+  .meta({ id: "Campaign" });
+
+export const campaignListSchema = z
+  .strictObject({
+    dailyLimit: z.int().meta({ description: "Campaign emails per Paris day, all campaigns (MARKETING_CAMPAIGN_DAILY_LIMIT)" }),
+    usedToday: z.int().meta({ description: "Accepted today plus being sent now" }),
+    campaigns: z.array(campaignSchema).meta({ description: "Newest first" }),
+  })
+  .meta({ id: "CampaignList" });
+
+export const campaignResultSchema = z.strictObject({ campaign: campaignSchema }).meta({ id: "CampaignResult" });
+
+export const campaignPreviewSchema = z
+  .strictObject({
+    subject: z.string(),
+    html: z.string(),
+    text: z.string(),
+    headers: z.record(z.string(), z.string()).meta({ description: "List-Unsubscribe and List-Unsubscribe-Post" }),
+    offers: z.array(campaignOfferSchema),
+  })
+  .meta({ id: "CampaignPreview" });
 
 // --- Admin seasonal sales -------------------------------------------------------
 

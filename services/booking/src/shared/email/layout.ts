@@ -47,6 +47,17 @@ export const oneLine = (value: string): string =>
 
 export type EmailDetail = [label: string, value: string];
 
+/** One offer of a campaign email: the regular price is shown crossed out. */
+export type EmailOffer = {
+  name: string;
+  /** E.g. the duration: "60 min". */
+  meta: string;
+  regularPrice: string;
+  salePrice: string;
+  /** E.g. "du 3 mars au 15 mars 2027". */
+  period: string;
+};
+
 export type EmailContent = {
   subject: string;
   /** Short line shown by mail clients next to the subject; not displayed in the body. */
@@ -61,6 +72,10 @@ export type EmailContent = {
   notes?: string[];
   /** Last lines, e.g. "À bientôt," and the sender name from configuration. */
   signature: string[];
+  /** A titled block of offers after the paragraphs (campaign emails). */
+  offers?: { title: string; items: EmailOffer[] };
+  /** Small print after the signature; a line may end with a link (e.g. unsubscribe). */
+  footer?: { text: string; link?: { label: string; url: string } }[];
 };
 
 export type RenderedEmail = { subject: string; html: string; text: string };
@@ -70,6 +85,8 @@ const paragraph = (text: string, style: string) => `<p style="margin:0 0 16px;${
 export const renderEmailLayout = (content: EmailContent): RenderedEmail => {
   const details = (content.details ?? []).map(([label, value]): EmailDetail => [oneLine(label), oneLine(value)]);
   const notes = content.notes ?? [];
+  const offers = content.offers;
+  const footer = content.footer ?? [];
   const body = `font-family:${SANS};font-size:16px;line-height:1.6;color:${EMAIL_COLORS.text}`;
 
   const detailRows = details
@@ -100,6 +117,22 @@ export const renderEmailLayout = (content: EmailContent): RenderedEmail => {
     `<tr><td class="card-pad" style="padding:32px">`,
     `<h1 style="margin:0 0 20px;font-family:${SERIF};font-size:26px;line-height:1.25;font-weight:600;color:${EMAIL_COLORS.heading}">${escapeHtml(oneLine(content.title))}</h1>`,
     ...content.paragraphs.map((text) => paragraph(text, body)),
+    ...(offers === undefined || offers.items.length === 0
+      ? []
+      : [
+          `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:8px 0 24px;background-color:${EMAIL_COLORS.panel};border-radius:8px">`,
+          `<tr><td style="padding:20px;font-family:${SANS}">`,
+          `<div style="margin:0 0 12px;font-family:${SERIF};font-size:20px;font-weight:600;color:${EMAIL_COLORS.heading}">${escapeHtml(oneLine(offers.title))}</div>`,
+          ...offers.items.map(
+            (offer, index) =>
+              `<div style="padding:${index === 0 ? "0" : "12px"} 0 0">` +
+              `<div style="font-size:16px;line-height:1.5;font-weight:600;color:${EMAIL_COLORS.heading}">${escapeHtml(oneLine(offer.name))} · ${escapeHtml(oneLine(offer.meta))}</div>` +
+              `<div style="font-size:16px;line-height:1.5;color:${EMAIL_COLORS.text}"><s>${escapeHtml(oneLine(offer.regularPrice))}</s> <strong style="color:${EMAIL_COLORS.heading}">${escapeHtml(oneLine(offer.salePrice))}</strong></div>` +
+              `<div style="font-size:14px;line-height:1.4;color:${EMAIL_COLORS.text}">${escapeHtml(oneLine(offer.period))}</div>` +
+              `</div>`,
+          ),
+          "</td></tr></table>",
+        ]),
     ...(details.length === 0
       ? []
       : [
@@ -118,6 +151,12 @@ export const renderEmailLayout = (content: EmailContent): RenderedEmail => {
         ]),
     ...notes.map((text) => paragraph(text, `${body};font-size:14px`)),
     `<p style="margin:8px 0 0;${body}">${content.signature.map((line) => escapeHtml(oneLine(line))).join("<br>")}</p>`,
+    ...footer.map(
+      (line) =>
+        `<p style="margin:16px 0 0;${body};font-size:12px">${escapeHtml(line.text)}` +
+        (line.link === undefined ? "" : ` <a href="${escapeHtml(line.link.url)}" style="color:${EMAIL_COLORS.text}">${escapeHtml(line.link.label)}</a>`) +
+        `</p>`,
+    ),
     "</td></tr></table>",
     "</td></tr></table>",
     "</body>",
@@ -128,10 +167,23 @@ export const renderEmailLayout = (content: EmailContent): RenderedEmail => {
     oneLine(content.title),
     "",
     ...content.paragraphs.flatMap((text) => [text, ""]),
+    ...(offers === undefined || offers.items.length === 0
+      ? []
+      : [
+          oneLine(offers.title),
+          "",
+          ...offers.items.flatMap((offer) => [
+            `${oneLine(offer.name)} · ${oneLine(offer.meta)}`,
+            `${oneLine(offer.salePrice)} au lieu de ${oneLine(offer.regularPrice)}`,
+            oneLine(offer.period),
+            "",
+          ]),
+        ]),
     ...(details.length === 0 ? [] : [...details.map(([label, value]) => `${label} : ${value}`), ""]),
     ...(content.action === undefined ? [] : [`${content.action.label} : ${content.action.url}`, ""]),
     ...notes.flatMap((text) => [text, ""]),
     ...content.signature.map(oneLine),
+    ...footer.flatMap((line) => ["", line.link === undefined ? line.text : `${line.text} ${line.link.label} : ${line.link.url}`]),
   ].join("\n");
 
   return { subject: oneLine(content.subject), html, text };

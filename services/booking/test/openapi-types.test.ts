@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 import type { PublicServiceView } from "../src/modules/catalog/catalog.service.js";
 import type { AdminSaleView, AdminServiceView } from "../src/modules/catalog/service-sale.view.js";
+import type { CampaignOffer } from "../src/modules/marketing/campaigns/campaign-email.js";
+import type { CampaignView } from "../src/modules/marketing/campaigns/campaign.view.js";
 import type { AdminBookingView, ClientBookingView } from "../src/modules/bookings/booking.view.js";
 import type { AdminGiftCardRequestView, ClientGiftCardRequestView } from "../src/modules/gift-cards/gift-card.view.js";
 import type { MarketingStatus } from "../src/modules/marketing/consent.js";
@@ -13,6 +15,8 @@ import type {
   adminNotificationSchema,
   adminSaleSchema,
   adminServiceSchema,
+  campaignOfferSchema,
+  campaignSchema,
   clientGiftCardRequestSchema,
   clientBookingSchema,
   clientNotificationSchema,
@@ -39,6 +43,8 @@ const checks: true[] = [
   true satisfies Same<z.output<typeof adminGiftCardRequestSchema>, AdminGiftCardRequestView>,
   true satisfies Same<z.output<typeof adminSaleSchema>, AdminSaleView>,
   true satisfies Same<z.output<typeof adminServiceSchema>, AdminServiceView>,
+  true satisfies Same<z.output<typeof campaignSchema>, CampaignView>,
+  true satisfies Same<z.output<typeof campaignOfferSchema>, CampaignOffer>,
 ];
 
 describe("documented response schemas", () => {

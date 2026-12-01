@@ -1,5 +1,5 @@
-import { createApplication } from "./bootstrap.js";
-import { loadConfig } from "./config/config.js";
+import { campaignSettings, createApplication } from "./bootstrap.js";
+import { loadConfig, type MarketingConfig } from "./config/config.js";
 import { createShutdownState, runHttpServer } from "./lifecycle/http-server.js";
 import { createLogger, type Logger } from "./logging/logger.js";
 import { createBrevoProvider } from "./notifications/brevo-provider.js";
@@ -8,16 +8,66 @@ import { createDispatcher, type Dispatcher } from "./notifications/dispatcher.js
 import { newWorkerId, nextWorkAt } from "./notifications/store.js";
 import { createWorker } from "./notifications/worker.js";
 import { createDatabase, type Database } from "./shared/database/database.js";
+import { createActionTokenService } from "./modules/email/tokens/action-token.service.js";
+import { createCampaignSender, type CampaignSenderRuntime } from "./modules/marketing/campaigns/campaign-sender.js";
+import { DEFAULT_BOOKING_RULES } from "./modules/schedule/booking-rules.js";
+
+/**
+ * Seasonal offers emails (docs/marketing-campaigns.md): the same pass and
+ * timer as booking emails. Only when marketing is on and the sender details
+ * are configured; otherwise launches are refused and nothing is queued.
+ */
+const createCampaigns = (marketing: MarketingConfig | undefined, database: Database, logger: Logger, workerId: string): CampaignSenderRuntime | undefined => {
+  if (marketing === undefined) {
+    return undefined;
+  }
+  const settings = campaignSettings(marketing, DEFAULT_BOOKING_RULES.timeZone);
+  const { postalAddress, contact, publicApiUrl } = settings;
+  if (postalAddress === null || contact === null || publicApiUrl === null) {
+    return undefined;
+  }
+  return createCampaignSender({
+    prisma: database.prisma,
+    provider: createBrevoProvider({
+      apiKey: marketing.brevoApiKey,
+      senderName: marketing.emailFromName,
+      senderEmail: marketing.emailFromEmail,
+      requestTimeoutMs: DEFAULT_TUNING.requestTimeoutMs,
+    }),
+    tokens: createActionTokenService(marketing.actionTokenSecret),
+    logger,
+    workerId,
+    config: {
+      dailyLimit: settings.dailyLimit,
+      frontendUrl: settings.frontendUrl,
+      bookingUrl: settings.bookingUrl,
+      publicApiUrl,
+      sender: { name: settings.senderName, postalAddress, contact },
+      recipientAllowlist: settings.recipientAllowlist,
+      timeZone: settings.timeZone,
+    },
+  });
+};
 
 /**
  * Booking emails inside this process: no polling loop. Passes run after
  * booking writes, once at start-up (work left by a stopped process) and at
- * the time of the next concrete retry (docs/notifications.md).
+ * the time of the next concrete retry (docs/notifications.md). Campaign
+ * emails share the pass and the single timer: its next time is also the
+ * next due campaign delivery, or the next Paris midnight once the daily
+ * limit is used up.
  */
-const createNotifications = (config: NotificationConfig, database: Database, logger: Logger): Dispatcher | undefined => {
+const createNotifications = (
+  config: NotificationConfig,
+  marketing: MarketingConfig | undefined,
+  database: Database,
+  logger: Logger,
+): Dispatcher | undefined => {
   if (!config.enabled) {
     return undefined;
   }
+  const workerId = newWorkerId();
+  const campaigns = createCampaigns(marketing, database, logger, workerId);
   const worker = createWorker({
     prisma: database.prisma,
     provider: createBrevoProvider({
@@ -27,16 +77,28 @@ const createNotifications = (config: NotificationConfig, database: Database, log
       requestTimeoutMs: DEFAULT_TUNING.requestTimeoutMs,
     }),
     logger,
-    workerId: newWorkerId(),
+    workerId,
     studioEmail: config.studioEmail,
     senderName: config.brevo.senderName,
     recipientAllowlist: config.recipientAllowlist,
     tuning: DEFAULT_TUNING,
   });
   return createDispatcher({
-    tick: worker.tick,
-    nextWorkAt: () => nextWorkAt(database.prisma),
-    stopWorker: worker.stop,
+    tick: async () => {
+      const result = await worker.tick();
+      const campaign = campaigns === undefined ? { handled: 0 } : await campaigns.tick();
+      return { planned: result.planned, handled: result.handled + campaign.handled };
+    },
+    nextWorkAt: async () => {
+      const next = await nextWorkAt(database.prisma);
+      const campaignAt = campaigns === undefined ? null : await campaigns.nextWorkAt();
+      const at = next.at === null ? campaignAt : campaignAt === null || next.at.getTime() <= campaignAt.getTime() ? next.at : campaignAt;
+      return { at, unplanned: next.unplanned };
+    },
+    stopWorker: () => {
+      worker.stop();
+      campaigns?.stop();
+    },
     logger,
   });
 };
@@ -75,7 +137,7 @@ const main = () => {
     logger,
   );
   const shutdownState = createShutdownState();
-  const notifications = createNotifications(config.notifications, database, logger);
+  const notifications = createNotifications(config.notifications, config.marketing, database, logger);
 
   logger.info(
     {

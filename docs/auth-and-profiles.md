@@ -270,6 +270,8 @@ Content-Type: application/json
 
 ### Маркетингова підписка (`/api/marketing`, лише при `ENABLE_MARKETING_SUBSCRIPTION=true`)
 
+Розсилка сезонних пропозицій підтвердженим підписникам, відписка в один клік (`POST /api/marketing/subscriptions/unsubscribe/one-click`, RFC 8058) — [marketing-campaigns.md](marketing-campaigns.md).
+
 Публічні маршрути без автентифікації. Нічого не створюють і не змінюють у профілях.
 
 | Запит | Відповідь |
