@@ -15,6 +15,8 @@ import type { GiftCardRequest, Prisma } from "../../generated/prisma/client.js";
 export const GIFT_CARD_EVENT_SCHEMA_VERSION = 1;
 export const GIFT_CARD_AGGREGATE_TYPE = "gift_card_request";
 export const GIFT_CARD_CREATED_EVENT = "gift_card_request.created";
+/** The client's acknowledgement email ("Demande reçue"); its own type, so older releases leave it alone. */
+export const GIFT_CARD_RECEIVED_EVENT = "gift_card_request.received";
 
 export type GiftCardEventPayloadV1 = {
   requestId: string;
@@ -59,6 +61,43 @@ export const recordGiftCardRequestCreated = async (
       aggregateId: request.id,
       // One event per request, so a retried request can never add a second email.
       dedupeKey: `${GIFT_CARD_CREATED_EVENT}:${request.id}`,
+      payload,
+      occurredAt: request.createdAt,
+    },
+  });
+};
+
+export type GiftCardReceivedPayloadV1 = {
+  requestId: string;
+  number: number;
+  /** The verified email of the client (the request's snapshot). */
+  client: { profileId: string; email: string };
+  createdAt: string;
+};
+
+/**
+ * Outbox event of the client's acknowledgement email ("Demande reçue",
+ * Figma 810:7293): one per request (dedupeKey), in the same transaction as
+ * the request. Consumer: src/notifications/gift-card-contract.ts.
+ */
+export const recordGiftCardRequestReceived = async (
+  tx: Prisma.TransactionClient,
+  request: GiftCardRequest,
+  email: string,
+): Promise<void> => {
+  const payload: GiftCardReceivedPayloadV1 = {
+    requestId: request.id,
+    number: request.number,
+    client: { profileId: request.clientProfileId, email },
+    createdAt: request.createdAt.toISOString(),
+  };
+  await tx.outboxEvent.create({
+    data: {
+      type: GIFT_CARD_RECEIVED_EVENT,
+      schemaVersion: GIFT_CARD_EVENT_SCHEMA_VERSION,
+      aggregateType: GIFT_CARD_AGGREGATE_TYPE,
+      aggregateId: request.id,
+      dedupeKey: `${GIFT_CARD_RECEIVED_EVENT}:${request.id}`,
       payload,
       occurredAt: request.createdAt,
     },

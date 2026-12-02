@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { OutboxEvent, Prisma, PrismaClient } from "../generated/prisma/client.js";
+import type { NotificationRecipientRole, OutboxEvent, Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { HANDLED_EVENT_TYPES, parseBookingEvent } from "./event-contract.js";
 import { audienceEmail, ISSUED_GIFT_CARD_AGGREGATE, parseIssuedGiftCardEvent } from "./gift-card-issued-contract.js";
-import { GIFT_CARD_AGGREGATE, parseGiftCardEvent } from "./gift-card-contract.js";
+import { GIFT_CARD_AGGREGATE, GIFT_CARD_RECEIVED, parseGiftCardEvent, parseGiftCardReceivedEvent } from "./gift-card-contract.js";
 
 /**
  * Persistence of notifications (bookings and gift card requests). It reads
@@ -61,6 +61,13 @@ export const planNewEvents = async (
   for (const row of events) {
     if (row.aggregateType === ISSUED_GIFT_CARD_AGGREGATE) {
       const result = await planIssuedGiftCardEvent(prisma, row, { now });
+      if (result !== null) {
+        planned.push(result);
+      }
+      continue;
+    }
+    if (row.aggregateType === GIFT_CARD_AGGREGATE && row.type === GIFT_CARD_RECEIVED) {
+      const result = await planGiftCardReceivedEvent(prisma, row, { now });
       if (result !== null) {
         planned.push(result);
       }
@@ -234,6 +241,47 @@ const planIssuedGiftCardEvent = (prisma: PrismaClient, row: OutboxEvent, { now }
               resultCode: "recipient_invalid",
               completedAt: now,
             },
+      ],
+      skipDuplicates: true,
+    });
+    return { eventId: row.id, status: "planned", reasonCode: null };
+  });
+};
+
+/**
+ * The client's acknowledgement of a gift card request ("Demande reçue"): one
+ * email to the verified address of the request, due at once, never
+ * superseded. bookingId holds the request id, like the studio's email.
+ */
+const planGiftCardReceivedEvent = (prisma: PrismaClient, row: OutboxEvent, { now }: { now: Date }): Promise<PlannedEvent | null> => {
+  const parsed = parseGiftCardReceivedEvent(row);
+  return prisma.$transaction(async (tx): Promise<PlannedEvent | null> => {
+    const inserted = await tx.notificationEvent.createMany({
+      data: [
+        {
+          eventId: row.id,
+          position: row.position,
+          status: parsed.ok ? "planned" : "invalid",
+          reasonCode: parsed.ok ? null : parsed.reason,
+          processedAt: now,
+        },
+      ],
+      skipDuplicates: true,
+    });
+    if (inserted.count === 0) {
+      return null; // planned concurrently by another worker
+    }
+    if (!parsed.ok) {
+      return { eventId: row.id, status: "invalid", reasonCode: parsed.reason };
+    }
+    const email = parsed.event.payload.client.email.toLowerCase();
+    const recipientRole: NotificationRecipientRole = "client";
+    const common = { eventId: row.id, eventPosition: row.position, eventType: row.type, bookingId: parsed.event.payload.requestId, recipientRole, nextAttemptAt: now };
+    await tx.notificationDelivery.createMany({
+      data: [
+        recipientEmailSchema.safeParse(email).success
+          ? { ...common, recipientEmail: email }
+          : { ...common, recipientEmail: null, status: "failed", resultCode: "recipient_invalid", completedAt: now },
       ],
       skipDuplicates: true,
     });

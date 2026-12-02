@@ -2,8 +2,9 @@ import type { PrismaClient } from "../generated/prisma/client.js";
 import type { Logger } from "../logging/logger.js";
 import type { WorkerTuning } from "./config.js";
 import { bookingPayloadSchema, HANDLED_EVENT_TYPES, parseBookingEvent, type BookingEvent } from "./event-contract.js";
-import { GIFT_CARD_AGGREGATE, parseGiftCardEvent } from "./gift-card-contract.js";
+import { GIFT_CARD_AGGREGATE, GIFT_CARD_RECEIVED, parseGiftCardEvent, parseGiftCardReceivedEvent } from "./gift-card-contract.js";
 import { renderGiftCardRequestEmail } from "./gift-card-template.js";
+import { renderGiftCardReceivedEmail } from "./gift-card-received-template.js";
 import { ISSUED_GIFT_CARD_AGGREGATE, parseIssuedGiftCardEvent } from "./gift-card-issued-contract.js";
 import { renderIssuedGiftCardEmail } from "./gift-card-issued-template.js";
 import type { Brand } from "../shared/email/brand-layout.js";
@@ -168,11 +169,48 @@ export const createWorker = (deps: WorkerDeps): Worker => {
     }
   };
 
+  /** The client's "Demande reçue" email: the client layout, the same allowlist and provider handling. */
+  const processGiftCardReceived = async (delivery: ClaimedDelivery): Promise<void> => {
+    const parsed = parseGiftCardReceivedEvent(delivery);
+    if (!parsed.ok) {
+      await record(delivery, { status: "failed", resultCode: parsed.reason, lastErrorCode: null });
+      return;
+    }
+    const recipient = delivery.recipientEmail;
+    if (recipient === null) {
+      await record(delivery, { status: "failed", resultCode: "recipient_missing", lastErrorCode: null });
+      return;
+    }
+    if (deps.recipientAllowlist !== null && !deps.recipientAllowlist.has(recipient)) {
+      await record(delivery, { status: "skipped", resultCode: "recipient_not_allowed" });
+      return;
+    }
+    const brand = deps.brand ?? null;
+    if (brand === null) {
+      await record(delivery, { status: "failed", resultCode: "email_layout_not_configured", lastErrorCode: null });
+      return;
+    }
+    const email = renderGiftCardReceivedEmail(brand);
+    const outcome = await deps.provider.send({
+      to: recipient,
+      subject: email.subject,
+      html: email.html,
+      text: email.text,
+      idempotencyKey: delivery.id,
+      tags: [delivery.eventType, delivery.recipientRole],
+    });
+    await recordOutcome(delivery, outcome, undefined);
+  };
+
   /**
    * The studio's email about a new gift card request: due at once, never
    * superseded; the same allowlist and provider handling as bookings.
    */
   const processGiftCard = async (delivery: ClaimedDelivery): Promise<void> => {
+    if (delivery.type === GIFT_CARD_RECEIVED) {
+      await processGiftCardReceived(delivery);
+      return;
+    }
     const parsed = parseGiftCardEvent(delivery);
     if (!parsed.ok) {
       await record(delivery, { status: "failed", resultCode: parsed.reason, lastErrorCode: null });
@@ -289,6 +327,7 @@ export const createWorker = (deps: WorkerDeps): Worker => {
 
     const email = renderEmail(parsed.event, delivery.recipientRole, {
       senderName: deps.senderName,
+      brand: deps.brand ?? null,
       ...(studio === undefined ? {} : { studio }),
     });
     const outcome = await deps.provider.send({

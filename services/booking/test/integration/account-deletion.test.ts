@@ -602,9 +602,10 @@ describe("retention purge", () => {
     const at = new Date(deletedMs + 731 * DAY);
     // Dry run: counts, changes nothing.
     const dryRun = await purgeExpiredDeletedProfiles(database.prisma, at, { dryRun: true });
-    // 2 bookings (one cancelled with a reason), 1 request; events: 2 created + 1 cancelled + 1 gift card;
-    // emails to the client: one per booking event (the studio's are not the client's address).
-    expect(dryRun).toMatchObject({ cutoff: new Date(deletedAt), bookings: 2, giftCardRequests: 1, outboxEvents: 4, notificationDeliveries: 3 });
+    // 2 bookings (one cancelled with a reason), 1 request; events: 2 created + 1 cancelled + the gift card
+    // request's two (studio, "Demande reçue"); emails to the client: one per booking event and the
+    // acknowledgement (the studio's are not the client's address).
+    expect(dryRun).toMatchObject({ cutoff: new Date(deletedAt), bookings: 2, giftCardRequests: 1, outboxEvents: 5, notificationDeliveries: 4 });
     const eventsBefore = await eventsOf(old.booking);
     expect(eventsBefore[0]?.payload).toMatchObject({ client: { name: "Claire Ancienne", email: old.client.email } });
     const expiredProfiles = await countRows(
@@ -619,8 +620,8 @@ describe("retention purge", () => {
       expiredProfiles,
       bookings: 2,
       giftCardRequests: 1,
-      outboxEvents: 4,
-      notificationDeliveries: 3,
+      outboxEvents: 5,
+      notificationDeliveries: 4,
     });
     expect(await bookingRow(old.booking)).toEqual({
       clientName: null,
@@ -691,7 +692,11 @@ describe("retention purge", () => {
         expect(delivery.status).not.toBe("pending");
       }
     }
-    expect(await deliveriesOf(old.giftCard)).toEqual([{ recipientRole: "studio", recipientEmail: STUDIO_EMAIL, status: "accepted" }]);
+    // The studio's email keeps its address; the client's "Demande reçue" lost it.
+    expect(await deliveriesOf(old.giftCard)).toEqual([
+      { recipientRole: "studio", recipientEmail: STUDIO_EMAIL, status: "accepted" },
+      { recipientRole: "client", recipientEmail: null, status: "accepted" },
+    ]);
 
     // Others are untouched.
     for (const other of [keptBooking, recent.booking, recent.cancelled, recent.giftCard]) {
@@ -725,7 +730,7 @@ describe("retention purge", () => {
        WHERE "eventId" = '${event?.id ?? ""}' AND "recipientRole" = 'studio'`,
     );
     const at = new Date(Date.parse(deletedAt) + 731 * DAY);
-    expect(await purgeExpiredDeletedProfiles(database.prisma, at)).toMatchObject({ bookings: 2, outboxEvents: 3, notificationDeliveries: 3 });
+    expect(await purgeExpiredDeletedProfiles(database.prisma, at)).toMatchObject({ bookings: 2, outboxEvents: 4, notificationDeliveries: 4 });
     expect((await eventsOf(old.booking))[0]?.payload).toMatchObject({ client: { name: "Claire Ancienne", email: old.client.email } });
 
     await planAndSendAll();
@@ -741,8 +746,8 @@ describe("retention purge", () => {
     expect(await purgeExpiredDeletedProfiles(database.prisma, now, { retentionDays: 30 })).toMatchObject({
       bookings: 2,
       giftCardRequests: 1,
-      outboxEvents: 4,
-      notificationDeliveries: 3,
+      outboxEvents: 5,
+      notificationDeliveries: 4,
     });
     expect(await bookingRow(old.booking)).toMatchObject({ clientName: null });
     await expect(purgeExpiredDeletedProfiles(database.prisma, now, { retentionDays: 0 })).rejects.toThrow(RangeError);

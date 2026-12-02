@@ -12,7 +12,7 @@ import { idempotencyKeyReused } from "../../shared/http/idempotency-key.js";
 import { bookingReadiness } from "../access/policies.js";
 import { accountDeleted } from "../profiles/deleted-identity.js";
 import { normalizePhoneNumber } from "../profiles/phone.js";
-import { recordGiftCardRequestCreated } from "./gift-card.events.js";
+import { recordGiftCardRequestCreated, recordGiftCardRequestReceived } from "./gift-card.events.js";
 import { ALLOWED_TRANSITIONS, type CreateGiftCardRequest, type GiftCardStatus } from "./gift-card.schema.js";
 
 export type StatusChangeWithActor = GiftCardRequestStatusChange & {
@@ -216,6 +216,8 @@ export const createGiftCardService = ({
           include: withHistory,
         });
         await recordGiftCardRequestCreated(tx, created, contacts, timeZone);
+        // The client's own acknowledgement email, to the verified address.
+        await recordGiftCardRequestReceived(tx, created, contacts.email);
         return { request: created, changed: true };
       });
     } catch (error) {

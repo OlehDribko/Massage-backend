@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { localDateTimeToInstant } from "../../src/modules/schedule/zoned-time.js";
 import { DEFAULT_TUNING } from "../../src/notifications/config.js";
-import { BOOKING_EVENT_TYPES } from "../../src/notifications/event-contract.js";
+import { BOOKING_EVENT_TYPES, HANDLED_EVENT_TYPES } from "../../src/notifications/event-contract.js";
 import { claimDeliveries, failExhausted, nextWorkAt, planNewEvents } from "../../src/notifications/store.js";
 import { formatPrice } from "../../src/notifications/templates.js";
 import { createWorker, type Worker } from "../../src/notifications/worker.js";
@@ -100,6 +100,12 @@ const submit = (token: string, body: Record<string, unknown>, key: string | null
 
 const VALID = { amountCents: 15000, description: "Pour ma sœur", preferredContactChannel: "whatsapp" };
 
+/**
+ * These tests are about the studio's email. The client's own "Demande reçue"
+ * email (its own event type) is left to test/integration/gift-card-received.test.ts.
+ */
+const STUDIO_TYPES: readonly string[] = HANDLED_EVENT_TYPES.filter((type) => type !== "gift_card_request.received");
+
 const makeWorker = (
   fake: ReturnType<typeof createFakeEmailProvider>,
   now: () => Date,
@@ -122,7 +128,7 @@ const makeWorker = (
       senderName: "Stefania Example",
       recipientAllowlist: allowlist === null ? null : new Set(allowlist),
       tuning: DEFAULT_TUNING,
-      ...(handledEventTypes === undefined ? {} : { handledEventTypes }),
+      handledEventTypes: handledEventTypes ?? STUDIO_TYPES,
       now,
       random: () => 0.5,
     }),
@@ -283,7 +289,7 @@ describe("repeats", () => {
     expect(responses.map((response) => response.status).sort()).toEqual([200, 200, 200, 200, 200, 200, 200, 201]);
     expect(new Set(responses.map((response) => giftCardOf(response).id)).size).toBe(1);
     expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "GiftCardRequest"`)).toBe(1);
-    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent"`)).toBe(1);
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent" WHERE type = 'gift_card_request.created'`)).toBe(1);
   });
 
   it("at most 5 new requests per client in 24 h (429 with Retry-After), also in parallel; replays do not count", async () => {
@@ -331,7 +337,7 @@ describe("rate limit: 5 new requests per client in a rolling 24 hours", () => {
     // A different body under an old key is still a reuse error, not a limit error.
     expect(errorOf(await submit(users.clientA, { ...VALID, amountCents: 1 }, keys[0]).expect(422)).code).toBe("IDEMPOTENCY_KEY_REUSED");
     expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "GiftCardRequest"`)).toBe(5);
-    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent"`)).toBe(5);
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent" WHERE type = 'gift_card_request.created'`)).toBe(5);
   });
 
   it("429 has a fixed code and the exact time until the oldest request leaves the window; the window rolls", async () => {
@@ -547,7 +553,7 @@ describe("the studio email", () => {
     workerNow = Date.parse("2027-03-01T07:00:00Z");
   });
 
-  it("one email to the studio at once (no 30-minute delay), none to the client; the content is complete and escaped; logs carry no contacts", async () => {
+  it("one email to the studio at once (no 30-minute delay); the content is complete and escaped; logs carry no contacts (the client's own email: gift-card-received.test.ts)", async () => {
     const id = giftCardOf(
       await submit(users.clientA, { amountCents: 123456, description: "<b>Surprise</b> & \"merci\"\nà bientôt", preferredContactChannel: "phone" }).expect(201),
     ).id;
@@ -596,8 +602,8 @@ describe("the studio email", () => {
     expect(pending.notification).toMatchObject({ status: "pending", reason: null });
 
     // This release plans and takes the email, then stops before a result (its lease expires).
-    await planNewEvents(older.prisma, { now: now(), studioEmail: STUDIO, limit: 10, studioDelayMs: DEFAULT_TUNING.studioDelayMs });
-    expect(await claimDeliveries(older.prisma, { now: now(), owner: "crashed", leaseMs: DEFAULT_TUNING.leaseMs, limit: 10, maxAttempts: 3 })).toHaveLength(1);
+    await planNewEvents(older.prisma, { now: now(), studioEmail: STUDIO, limit: 10, studioDelayMs: DEFAULT_TUNING.studioDelayMs, eventTypes: STUDIO_TYPES });
+    expect(await claimDeliveries(older.prisma, { now: now(), owner: "crashed", leaseMs: DEFAULT_TUNING.leaseMs, limit: 10, maxAttempts: 3, eventTypes: STUDIO_TYPES })).toHaveLength(1);
     workerNow += DEFAULT_TUNING.leaseMs + 1;
     // The older process still does not touch it: no claim, no failure (even with no attempts left), no timer.
     expect(await older.worker.tick()).toEqual({ planned: 0, handled: 0 });
@@ -663,7 +669,8 @@ describe("the studio email", () => {
     expect(await count("OutboxEvent")).toBe(0);
 
     await submit(users.clientA, VALID).expect(201);
-    expect([await count("GiftCardRequest"), await count("OutboxEvent")]).toEqual([1, 1]);
+    // The studio's event and the client's "Demande reçue" event.
+    expect([await count("GiftCardRequest"), await count("OutboxEvent")]).toEqual([1, 2]);
   });
 
   it("a rate limit is retried no earlier than the provider's Retry-After; a configuration error then ends it without retries", async () => {
@@ -697,8 +704,8 @@ describe("the studio email", () => {
     await submit(users.clientA, VALID).expect(201);
     const fake = createFakeEmailProvider({ now });
     const { worker, prisma } = makeWorker(fake, now);
-    await planNewEvents(prisma, { now: now(), studioEmail: STUDIO, limit: 10, studioDelayMs: DEFAULT_TUNING.studioDelayMs });
-    const [claimed] = await claimDeliveries(prisma, { now: now(), owner: "crashed", leaseMs: DEFAULT_TUNING.leaseMs, limit: 10, maxAttempts: 3 });
+    await planNewEvents(prisma, { now: now(), studioEmail: STUDIO, limit: 10, studioDelayMs: DEFAULT_TUNING.studioDelayMs, eventTypes: STUDIO_TYPES });
+    const [claimed] = await claimDeliveries(prisma, { now: now(), owner: "crashed", leaseMs: DEFAULT_TUNING.leaseMs, limit: 10, maxAttempts: 3, eventTypes: STUDIO_TYPES });
     // The stopped process got as far as the provider, then died before recording the result.
     await fake.provider.send({ to: claimed?.recipientEmail ?? "", subject: "s", html: "h", text: "t", idempotencyKey: claimed?.id ?? "", tags: [] });
 

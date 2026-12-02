@@ -1,3 +1,4 @@
+import { detailsBlock, renderBrandEmail, type Brand } from "../shared/email/brand-layout.js";
 import { oneLine, renderEmailLayout, type EmailDetail, type RenderedEmail } from "../shared/email/layout.js";
 import type { BookingEvent, BookingPayload } from "./event-contract.js";
 
@@ -75,9 +76,10 @@ const clientDetails = (payload: BookingPayload): EmailDetail[] => [
   ["Téléphone", payload.client.phone ?? "(non renseigné)"],
 ];
 
+/** "Bonjour Anna," with the first word of the profile name (as in offers emails), or "Bonjour,". */
 const greetingFor = (payload: BookingPayload): string => {
-  const name = payload.client.name === null ? "" : oneLine(payload.client.name);
-  return name === "" ? "Bonjour," : `Bonjour ${name},`;
+  const first = payload.client.name === null ? "" : (oneLine(payload.client.name).split(" ")[0] ?? "");
+  return first === "" ? "Bonjour," : `Bonjour ${first},`;
 };
 
 const reasonDetails = (reason: string | null): EmailDetail[] => (reason === null ? [] : [["Motif", reason]]);
@@ -87,7 +89,33 @@ export type RenderOptions = {
   senderName: string;
   /** Studio emails about a new or moved booking; defaults to what the event itself says. */
   studio?: StudioContext;
+  /**
+   * Client emails in the client layout (header photo, Stefaniia's signature,
+   * the studio footer; docs/notifications.md, section 15). Absent (no
+   * FRONTEND_URL): the earlier layout.
+   */
+  brand?: Brand | null;
 };
+
+/** The same texts and details in the client layout; no button, no unsubscribe sentence. */
+const clientBrandEmail = (
+  brand: Brand,
+  email: { subject: string; preheader: string; title: string; greeting: string; text: string; details: EmailDetail[]; note?: string },
+): RenderedEmail =>
+  renderBrandEmail(
+    {
+      subject: email.subject,
+      preheader: email.preheader,
+      top: { kind: "header" },
+      eyebrow: "Votre rendez-vous",
+      title: email.title,
+      intro: email.greeting,
+      paragraphs: [email.text],
+      blocks: [detailsBlock(email.details)],
+      ...(email.note === undefined ? {} : { highlight: email.note }),
+    },
+    brand,
+  );
 
 export const renderEmail = (event: BookingEvent, recipient: RecipientRole, options: RenderOptions): RenderedEmail => {
   const { payload } = event;
@@ -97,6 +125,51 @@ export const renderEmail = (event: BookingEvent, recipient: RecipientRole, optio
   if (recipient === "client") {
     const greeting = greetingFor(payload);
     const signature = ["À bientôt,", options.senderName];
+    const brand = options.brand ?? null;
+    if (brand !== null) {
+      switch (event.type) {
+        case "booking.created":
+          return clientBrandEmail(brand, {
+            subject: "Votre rendez-vous est confirmé",
+            preheader: `${service}, ${at}`,
+            title: "Rendez-vous confirmé",
+            greeting,
+            text: "Votre rendez-vous est confirmé. Voici le récapitulatif.",
+            details: [["Date", when(payload.startsAt, payload)], ...serviceDetails(payload)],
+          });
+        case "booking.rescheduled":
+          return clientBrandEmail(brand, {
+            subject: "Votre rendez-vous a été déplacé",
+            preheader: `Nouvel horaire : ${at}`,
+            title: "Rendez-vous déplacé",
+            greeting,
+            text: "Votre rendez-vous a été déplacé. Il est confirmé au nouvel horaire ci-dessous.",
+            details: [
+              ["Nouvel horaire", when(payload.startsAt, payload)],
+              ["Ancien horaire", when(event.payload.previous.startsAt, payload)],
+              ...serviceDetails(payload),
+            ],
+          });
+        case "booking.cancelled":
+          return clientBrandEmail(brand, {
+            subject: "Votre rendez-vous a été annulé",
+            preheader: `${service}, ${at}`,
+            title: "Rendez-vous annulé",
+            greeting,
+            text:
+              event.payload.cancellation.by === "client"
+                ? "Votre rendez-vous a été annulé à votre demande."
+                : "Le studio a annulé votre rendez-vous.",
+            details: [
+              ["Date", when(payload.startsAt, payload)],
+              ["Prestation", payload.service.name],
+              ["Durée", formatDuration(payload.service.durationMinutes)],
+              ...reasonDetails(event.payload.cancellation.reason),
+            ],
+            note: "Vous pouvez reprendre rendez-vous à tout moment.",
+          });
+      }
+    }
     switch (event.type) {
       case "booking.created":
         return renderEmailLayout({
