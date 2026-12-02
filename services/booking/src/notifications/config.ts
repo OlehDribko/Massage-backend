@@ -92,6 +92,13 @@ export type NotificationConfig =
       studioEmail: string;
       /** Outside production: only these recipients get email; others are skipped visibly. */
       recipientAllowlist: ReadonlySet<string> | null;
+      /**
+       * NOTIFICATIONS_ALLOW_ANY_RECIPIENT: an environment outside production
+       * deliberately emails any address, without an allowlist (staging used as
+       * the working site, owner's decision 2026-12-02). Never in production
+       * (it emails anyone anyway).
+       */
+      allowAnyRecipient: boolean;
       brevo: { apiKey: string; senderName: string; senderEmail: string };
     };
 
@@ -114,6 +121,7 @@ const enabledSchema = z.object({
   }),
   NOTIFICATION_STUDIO_EMAIL: emailSchema,
   NOTIFICATION_RECIPIENT_ALLOWLIST: z.string().optional(),
+  NOTIFICATIONS_ALLOW_ANY_RECIPIENT: flagSchema.default(false),
   BREVO_API_KEY: z.string().min(1, "is required"),
   EMAIL_FROM_NAME: z.string().min(1, "is required"),
   EMAIL_FROM_EMAIL: emailSchema,
@@ -135,6 +143,7 @@ export const loadNotificationConfig = (env: Record<string, string | undefined>):
     NOTIFICATIONS_ENVIRONMENT: optional(env.NOTIFICATIONS_ENVIRONMENT),
     NOTIFICATION_STUDIO_EMAIL: optional(env.NOTIFICATION_STUDIO_EMAIL),
     NOTIFICATION_RECIPIENT_ALLOWLIST: optional(env.NOTIFICATION_RECIPIENT_ALLOWLIST),
+    NOTIFICATIONS_ALLOW_ANY_RECIPIENT: optional(env.NOTIFICATIONS_ALLOW_ANY_RECIPIENT),
     BREVO_API_KEY: optional(env.BREVO_API_KEY),
     EMAIL_FROM_NAME: optional(env.EMAIL_FROM_NAME),
     EMAIL_FROM_EMAIL: optional(env.EMAIL_FROM_EMAIL),
@@ -145,8 +154,9 @@ export const loadNotificationConfig = (env: Record<string, string | undefined>):
   const data = parsed.data;
 
   // Allowlist: required outside production (no email may go to real people
-  // from staging or development), refused in production (never filter
-  // production recipients by accident).
+  // from staging or development) unless NOTIFICATIONS_ALLOW_ANY_RECIPIENT=true
+  // says so explicitly; refused in production (never filter production
+  // recipients by accident).
   let allowlist: Set<string> | null = null;
   if (data.NOTIFICATION_RECIPIENT_ALLOWLIST !== undefined) {
     const entries = data.NOTIFICATION_RECIPIENT_ALLOWLIST.split(",")
@@ -161,11 +171,18 @@ export const loadNotificationConfig = (env: Record<string, string | undefined>):
   if (data.NOTIFICATIONS_ENVIRONMENT === "production" && allowlist !== null) {
     return { ok: false, errors: ["NOTIFICATION_RECIPIENT_ALLOWLIST: must not be set in production"] };
   }
-  if (data.NOTIFICATIONS_ENVIRONMENT !== "production" && allowlist === null) {
+  const allowAny = data.NOTIFICATIONS_ALLOW_ANY_RECIPIENT;
+  if (allowAny && data.NOTIFICATIONS_ENVIRONMENT === "production") {
+    return { ok: false, errors: ["NOTIFICATIONS_ALLOW_ANY_RECIPIENT: must not be set in production (it emails any address anyway)"] };
+  }
+  if (allowAny && allowlist !== null) {
+    return { ok: false, errors: ["NOTIFICATIONS_ALLOW_ANY_RECIPIENT: set either it or NOTIFICATION_RECIPIENT_ALLOWLIST, not both"] };
+  }
+  if (data.NOTIFICATIONS_ENVIRONMENT !== "production" && allowlist === null && !allowAny) {
     return {
       ok: false,
       errors: [
-        `NOTIFICATION_RECIPIENT_ALLOWLIST: required when NOTIFICATIONS_ENVIRONMENT=${data.NOTIFICATIONS_ENVIRONMENT} (sending does not start without explicit test recipients)`,
+        `NOTIFICATION_RECIPIENT_ALLOWLIST: required when NOTIFICATIONS_ENVIRONMENT=${data.NOTIFICATIONS_ENVIRONMENT} (sending does not start without explicit test recipients, or NOTIFICATIONS_ALLOW_ANY_RECIPIENT=true)`,
       ],
     };
   }
@@ -177,6 +194,7 @@ export const loadNotificationConfig = (env: Record<string, string | undefined>):
       environment: data.NOTIFICATIONS_ENVIRONMENT,
       studioEmail: data.NOTIFICATION_STUDIO_EMAIL,
       recipientAllowlist: allowlist,
+      allowAnyRecipient: allowAny,
       brevo: { apiKey: data.BREVO_API_KEY, senderName: data.EMAIL_FROM_NAME, senderEmail: data.EMAIL_FROM_EMAIL },
     },
   };

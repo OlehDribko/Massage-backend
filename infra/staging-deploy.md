@@ -441,6 +441,7 @@ Circuit breaker повертає на попередню ревізію серв
 | спільне (якщо ввімкнено хоч один) | — | `EMAIL_FROM_NAME`, `EMAIL_FROM_EMAIL`, секрет `BREVO_API_KEY` (і право execution role на нього) |
 | `email_from_name` | `Стефанія Бень` | Ім'я відправника й підпис листів клієнту |
 | `email_from_email` | порожньо | Адреса відправника, **підтверджена в Brevo**. Обов'язкова при будь-якому прапорці (precondition) |
+| `allow_any_recipient` | `false` | `true` — листи на будь-які адреси: задача отримує `NOTIFICATIONS_ALLOW_ANY_RECIPIENT=true` і **не** отримує ні `NOTIFICATION_RECIPIENT_ALLOWLIST`, ні `MARKETING_RECIPIENT_ALLOWLIST`; `notification_recipient_allowlist` не потрібен і не використовується. `NOTIFICATIONS_ENVIRONMENT` лишається `staging`. Рішення власниці 2026-12-02. Порядок: спершу образ API, що знає прапорець, потім `apply` |
 | `notification_studio_email`, `notification_recipient_allowlist` | порожні | Адреса студії — для листів про бронювання (має бути в allowlist); allowlist — тестові одержувачі листів про бронювання й маркетингу. Значення — у `terraform.tfvars` (Git його ігнорує); вони потрапляють у task definition і state |
 | `marketing_frontend_url` | `https://massage-e9zb.vercel.app` | База посилань у листах маркетингу (`/marketing/confirm?token=…`, `/unsubscribe?token=…` — маршрути `my-app`). Стабільний frontend, не preview. Поки маркетинг вимкнено, `FRONTEND_URL` = `frontend_url`, як і раніше |
 
@@ -458,7 +459,7 @@ Circuit breaker повертає на попередню ревізію серв
 2. `terraform plan` з потрібними прапорцями й адресами → перевірка (лише нова ревізія task definition API і права execution role) → `apply`. Запущені задачі не змінюються.
 3. `Staging deploy` (`run_migrations` — якщо в релізі є нові міграції): бере нову ревізію за основу й підставляє образ. Окремої ролі БД не потрібно: `booking_app` має права на таблиці (їх видає раннер міграцій).
 
-`NOTIFICATIONS_ENVIRONMENT=staging`: без allowlist API не стартує; листи про бронювання на інші адреси отримують `skipped`. Маркетингові листи на staging обмежено тим самим списком: з `enable_marketing_subscription` задача отримує `MARKETING_RECIPIENT_ALLOWLIST` = `notification_recipient_allowlist` (precondition: список не порожній); інші адреси отримують `403 TEST_RECIPIENT_NOT_ALLOWED` без листа.
+`NOTIFICATIONS_ENVIRONMENT=staging`: без allowlist API не стартує; листи про бронювання на інші адреси отримують `skipped`. Маркетингові листи на staging обмежено тим самим списком: з `enable_marketing_subscription` задача отримує `MARKETING_RECIPIENT_ALLOWLIST` = `notification_recipient_allowlist` (precondition: список не порожній); інші адреси отримують `403 TEST_RECIPIENT_NOT_ALLOWED` без листа. З `allow_any_recipient = true` обох обмежень немає (див. таблицю вище).
 
 ### Помилки під час запуску
 

@@ -159,6 +159,7 @@ const main = () => {
       notificationsEnabled: config.notifications.enabled,
       notificationsEnvironment: config.notifications.enabled ? config.notifications.environment : null,
       notificationsAllowlistSize: config.notifications.enabled ? (config.notifications.recipientAllowlist?.size ?? null) : null,
+      notificationsAllowAnyRecipient: config.notifications.enabled ? config.notifications.allowAnyRecipient : null,
     },
     "starting booking service",
   );
