@@ -64,7 +64,7 @@ describe("loadConfig", () => {
       marketing: undefined,
       apiDocs: false,
       notifications: { enabled: false },
-      emailBrand: { frontendUrl: null, assetsUrl: null, studio: { phone: null, email: null, address: null, hours: "Mar – Dim, 10h – 19h" } },
+      emailBrand: { frontendUrl: null, assetsUrl: null, studio: { phone: null, email: null, address: null, hours: null } },
     });
   });
 

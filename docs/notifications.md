@@ -386,7 +386,7 @@ HTTP-запит ─> транзакція календаря: Booking + OutboxEv
 | `STUDIO_PHONE` | Телефон студії (до 40 символів) |
 | `STUDIO_EMAIL` | Контактний e-mail студії (не відправник) |
 | `STUDIO_ADDRESS` | Адреса (до 200 символів) |
-| `STUDIO_HOURS` | Години; за замовчуванням «Mar – Dim, 10h – 19h» |
+| `STUDIO_HOURS` | Години, напр. «Mar – Dim, 10h – 19h». Значення за замовчуванням немає: не задано — годин у підвалі немає |
 | `EMAIL_ASSETS_URL` | Адреса картинок; за замовчуванням `FRONTEND_URL/email` |
 
 **Прев'ю:** `npm run email:preview -w services/booking` — усі листи з тестовими даними й картинками з production frontend.

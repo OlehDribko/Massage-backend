@@ -23,12 +23,13 @@ CREATE TABLE "GiftCard" (
     "serviceName" TEXT,
     "durationMinutes" INTEGER,
     "amountCents" INTEGER,
-    "senderFirstName" TEXT NOT NULL,
-    "senderLastName" TEXT NOT NULL,
-    "senderEmail" TEXT NOT NULL,
-    "recipientFirstName" TEXT NOT NULL,
-    "recipientLastName" TEXT NOT NULL,
-    "recipientEmail" TEXT NOT NULL,
+    "senderFirstName" TEXT,
+    "senderLastName" TEXT,
+    "senderEmail" TEXT,
+    "recipientFirstName" TEXT,
+    "recipientLastName" TEXT,
+    "recipientEmail" TEXT,
+    "personalDataErasedAt" TIMESTAMPTZ(3),
     "issuedOn" DATE NOT NULL,
     "validUntil" DATE NOT NULL,
     "giftCardRequestId" UUID,
@@ -74,8 +75,9 @@ ALTER TABLE "GiftCardWriteRequest" ADD CONSTRAINT "GiftCardWriteRequest_adminPro
 -- Serial 1–40 characters of letters, digits, "-", "/" and spaces, trimmed;
 -- its key is the lowercase form (unique regardless of case). A service card
 -- keeps the service and its snapshot and has no amount; an amount card the
--- reverse. Names 1–80 characters; emails lowercase; valid until on or after
--- the issue date.
+-- reverse. Names 1–80 characters, emails lowercase, all six present until
+-- the retention purge erases them together (personalDataErasedAt set, 12
+-- months after validUntil); valid until on or after the issue date.
 ALTER TABLE "GiftCard"
     ADD CONSTRAINT "GiftCard_serial" CHECK (
         "serialNumber" ~ '^[[:alnum:]/ -]{1,40}$' AND "serialNumber" = btrim("serialNumber") AND "serialKey" = lower("serialNumber")
@@ -84,11 +86,15 @@ ALTER TABLE "GiftCard"
         ("kind" = 'service' AND "serviceId" IS NOT NULL AND "serviceName" IS NOT NULL AND "durationMinutes" > 0 AND "amountCents" IS NULL)
         OR ("kind" = 'amount' AND "serviceId" IS NULL AND "serviceName" IS NULL AND "durationMinutes" IS NULL AND "amountCents" > 0)
     ),
-    ADD CONSTRAINT "GiftCard_names" CHECK (
-        char_length("senderFirstName") BETWEEN 1 AND 80 AND char_length("senderLastName") BETWEEN 1 AND 80
-        AND char_length("recipientFirstName") BETWEEN 1 AND 80 AND char_length("recipientLastName") BETWEEN 1 AND 80
+    ADD CONSTRAINT "GiftCard_people" CHECK (
+        ("personalDataErasedAt" IS NULL
+            AND char_length("senderFirstName") BETWEEN 1 AND 80 AND char_length("senderLastName") BETWEEN 1 AND 80
+            AND char_length("recipientFirstName") BETWEEN 1 AND 80 AND char_length("recipientLastName") BETWEEN 1 AND 80
+            AND "senderEmail" = lower("senderEmail") AND "recipientEmail" = lower("recipientEmail"))
+        OR ("personalDataErasedAt" IS NOT NULL
+            AND "senderFirstName" IS NULL AND "senderLastName" IS NULL AND "senderEmail" IS NULL
+            AND "recipientFirstName" IS NULL AND "recipientLastName" IS NULL AND "recipientEmail" IS NULL)
     ),
-    ADD CONSTRAINT "GiftCard_emails" CHECK ("senderEmail" = lower("senderEmail") AND "recipientEmail" = lower("recipientEmail")),
     ADD CONSTRAINT "GiftCard_validity" CHECK ("validUntil" >= "issuedOn");
 
 ALTER TABLE "GiftCardWriteRequest"

@@ -6206,7 +6206,7 @@
           "Admin: gift cards"
         ],
         "summary": "Issue a gift card and email it",
-        "description": "A card sold outside the site (no payment, no code here). `kind: \"service\"` with `serviceId` (a bookable service = massage + duration; its name and duration are kept on the card; unknown or archived: `404 SERVICE_NOT_FOUND`) or `kind: \"amount\"` with `amountCents` (> 0, whole cents). `serialNumber`: 1–40 letters, digits, `-`, `/` or spaces, trimmed, unique regardless of case (`409 GIFT_CARD_SERIAL_TAKEN`). `sender` and `recipient`: first and last name (1–80), email. `issuedOn` (Paris date, default today); `validUntil` (default `issuedOn` + 6 calendar months, the last day of the month when that day does not exist; not before `issuedOn`). Optional `giftCardRequestId` (an existing request). The emails (giver and receiver; only the receiver's when both addresses are the same) are queued in the outbox in the same transaction and sent by the notifications worker; in a test environment only to approved test addresses. Requires `Idempotency-Key`: a repeat returns the card (`200`, `Idempotent-Replayed: true`) and queues nothing; the same key with another body is `422 IDEMPOTENCY_KEY_REUSED`. Verified administrator only.",
+        "description": "A card sold outside the site (no payment, no code here). `kind: \"service\"` with `serviceId` (a bookable service = massage + duration; its name and duration are kept on the card; unknown or archived: `404 SERVICE_NOT_FOUND`) or `kind: \"amount\"` with `amountCents` (> 0, whole cents). `serialNumber`: 1–40 letters, digits, `-`, `/` or spaces, trimmed, unique regardless of case (`409 GIFT_CARD_SERIAL_TAKEN`). `sender` and `recipient`: first and last name (1–80), email. `issuedOn` (Paris date, default today); `validUntil` (default `issuedOn` + 6 calendar months, the last day of the month when that day does not exist; not before `issuedOn`). Optional `giftCardRequestId` (an existing request). Retention: 12 months after `validUntil` the names and emails are erased (`sender` and `recipient` become `null`, `personalDataErasedAt` is set); number, kind, service or amount, dates and author stay. The emails (giver and receiver; only the receiver's when both addresses are the same) are queued in the outbox in the same transaction and sent by the notifications worker; in a test environment only to approved test addresses. Requires `Idempotency-Key`: a repeat returns the card (`200`, `Idempotent-Replayed: true`) and queues nothing; the same key with another body is `422 IDEMPOTENCY_KEY_REUSED`. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -6469,6 +6469,7 @@
                     "giftCardRequestId": null,
                     "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
                     "createdAt": "2026-12-02T09:00:00.000Z",
+                    "personalDataErasedAt": null,
                     "emails": {
                       "sender": {
                         "status": "sent",
@@ -6519,6 +6520,7 @@
                     "giftCardRequestId": null,
                     "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
                     "createdAt": "2026-12-02T09:00:00.000Z",
+                    "personalDataErasedAt": null,
                     "emails": {
                       "sender": {
                         "status": "pending",
@@ -6797,6 +6799,7 @@
                       "giftCardRequestId": null,
                       "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
                       "createdAt": "2026-12-02T09:00:00.000Z",
+                      "personalDataErasedAt": null,
                       "emails": {
                         "sender": {
                           "status": "sent",
@@ -6997,6 +7000,7 @@
                     "giftCardRequestId": null,
                     "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
                     "createdAt": "2026-12-02T09:00:00.000Z",
+                    "personalDataErasedAt": null,
                     "emails": {
                       "sender": {
                         "status": "sent",
@@ -7135,7 +7139,7 @@
           "Admin: gift cards"
         ],
         "summary": "Email the card again",
-        "description": "`to`: `sender`, `recipient` or `both`. When both addresses are the same only the receiver's email is sent. Queued in the outbox like at issue. Requires `Idempotency-Key`: a repeat queues nothing (`changed: false`, `Idempotent-Replayed: true`). Verified administrator only.",
+        "description": "`to`: `sender`, `recipient` or `both`. When both addresses are the same only the receiver's email is sent. A card whose names and emails were erased (retention) cannot be emailed: `409 GIFT_CARD_DATA_ERASED`. Queued in the outbox like at issue. Requires `Idempotency-Key`: a repeat queues nothing (`changed: false`, `Idempotent-Replayed: true`). Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -7226,6 +7230,7 @@
                     "giftCardRequestId": null,
                     "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
                     "createdAt": "2026-12-02T09:00:00.000Z",
+                    "personalDataErasedAt": null,
                     "emails": {
                       "sender": {
                         "status": "sent",
@@ -7354,6 +7359,24 @@
                     "value": {
                       "message": "Gift card not found",
                       "code": "GIFT_CARD_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Personal data erased",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "GIFT_CARD_DATA_ERASED": {
+                    "value": {
+                      "message": "The names and emails of this card were erased (retention period): it cannot be emailed",
+                      "code": "GIFT_CARD_DATA_ERASED"
                     }
                   }
                 }
@@ -15863,46 +15886,60 @@
             "description": "amount cards: integer euro cents; null for service cards"
           },
           "sender": {
-            "type": "object",
-            "properties": {
-              "firstName": {
-                "type": "string"
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "firstName": {
+                    "type": "string"
+                  },
+                  "lastName": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "firstName",
+                  "lastName",
+                  "email"
+                ],
+                "additionalProperties": false
               },
-              "lastName": {
-                "type": "string"
-              },
-              "email": {
-                "type": "string"
+              {
+                "type": "null"
               }
-            },
-            "required": [
-              "firstName",
-              "lastName",
-              "email"
             ],
-            "additionalProperties": false,
-            "description": "Who gives the card"
+            "description": "Who gives the card; null once erased (retention: 12 months after validUntil)"
           },
           "recipient": {
-            "type": "object",
-            "properties": {
-              "firstName": {
-                "type": "string"
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "firstName": {
+                    "type": "string"
+                  },
+                  "lastName": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "firstName",
+                  "lastName",
+                  "email"
+                ],
+                "additionalProperties": false
               },
-              "lastName": {
-                "type": "string"
-              },
-              "email": {
-                "type": "string"
+              {
+                "type": "null"
               }
-            },
-            "required": [
-              "firstName",
-              "lastName",
-              "email"
             ],
-            "additionalProperties": false,
-            "description": "Who receives it"
+            "description": "Who receives it; null once erased (retention)"
           },
           "issuedOn": {
             "type": "string",
@@ -15943,6 +15980,22 @@
             "examples": [
               "2027-03-02T08:00:00.000Z"
             ]
+          },
+          "personalDataErasedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "Moment in UTC, ISO 8601 with Z",
+                "examples": [
+                  "2027-03-02T08:00:00.000Z"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the names and emails were erased (12 months after validUntil); null while kept. Show as \"données supprimées\""
           },
           "emails": {
             "type": "object",
@@ -16055,6 +16108,7 @@
           "giftCardRequestId",
           "createdByProfileId",
           "createdAt",
+          "personalDataErasedAt",
           "emails"
         ],
         "additionalProperties": false

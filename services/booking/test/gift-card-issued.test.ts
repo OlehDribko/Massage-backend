@@ -92,7 +92,10 @@ describe("gift card emails (Figma 1040:1748 / 1040:1824)", () => {
     expect(email.subject).toBe("Votre carte cadeau pour Paul Martin est prête");
     expect(email.text).toContain("Votre carte est prête 🎁");
     expect(email.text).toContain("Bonjour Marie, merci pour votre confiance !");
-    expect(email.text).toContain("Voici la carte cadeau pour Paul Martin. Nous la lui avons également envoyée par e-mail");
+    expect(email.text).toContain(
+      "Voici la carte cadeau pour Paul Martin. Nous l’avons également envoyée par e-mail à Paul Martin. La carte peut aussi être imprimée et présentée lors du rendez-vous.",
+    );
+    expect(email.text).not.toMatch(/\belle\b|\bil\b|\blui\b/);
     expect(email.text).toContain("À utiliser pour : Le soin de votre choix\nValeur : 120 €");
   });
 

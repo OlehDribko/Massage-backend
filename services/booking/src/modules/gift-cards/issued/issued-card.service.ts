@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { GiftCard, Prisma, PrismaClient, UserProfile } from "../../../generated/prisma/client.js";
 import { AppError } from "../../../shared/errors/app-error.js";
@@ -50,6 +50,9 @@ const stateRowSchema = z.array(
     resultCode: z.string().nullable(),
   }),
 );
+
+/** Fingerprint of a request for Idempotency-Key checks: a hash, so no names or emails are kept with the key. */
+const fingerprintOf = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 /** Prisma's unique violation (P2002), recognised without its error classes. */
 const isUniqueViolation = (error: unknown): boolean =>
@@ -146,7 +149,7 @@ export const createIssuedGiftCardService = ({
    * key with another body is 422.
    */
   const issue = async (admin: UserProfile, request: IssueGiftCardRequest, key: string): Promise<{ result: GiftCardWithEmails; changed: boolean }> => {
-    const fingerprint = JSON.stringify(request);
+    const fingerprint = fingerprintOf(request);
     const outcome = await prisma
       .$transaction(async (tx): Promise<{ id: string; changed: boolean }> => {
         const replayed = await replayOf(tx, admin, key, "issue", fingerprint);
@@ -222,7 +225,7 @@ export const createIssuedGiftCardService = ({
 
   /** Queues the card's email(s) again; idempotent per Idempotency-Key like issue. */
   const resend = async (admin: UserProfile, id: string, request: ResendGiftCardRequest, key: string): Promise<{ result: GiftCardWithEmails; changed: boolean }> => {
-    const fingerprint = JSON.stringify([id, request.to]);
+    const fingerprint = fingerprintOf([id, request.to]);
     const changed = await prisma.$transaction(async (tx): Promise<boolean> => {
       const replayed = await replayOf(tx, admin, key, "resend", fingerprint);
       if (replayed !== null) {
@@ -231,6 +234,11 @@ export const createIssuedGiftCardService = ({
       const card = await tx.giftCard.findUnique({ where: { id } });
       if (card === null) {
         throw giftCardNotFound();
+      }
+      if (card.personalDataErasedAt !== null) {
+        throw new AppError(409, "The names and emails of this card were erased (retention period): it cannot be emailed", {
+          code: "GIFT_CARD_DATA_ERASED",
+        });
       }
       const current = now();
       const audiences: GiftCardAudience[] = audiencesFor(card, request.to);

@@ -648,6 +648,7 @@ Install-скрипти: дозволено лише `prisma`/`@prisma/engines` 7
 
 **Команда** (той самий образ API, роль `booking_app`, як `assign-role`):
 ```sh
+# Також стирає імена й e-mail виданих подарункових карт через 12 місяців після validUntil (docs/gift-card-requests.md).
 node dist/admin/purge-deleted-profiles.js           # сухий прогін: лише лічильники
 node dist/admin/purge-deleted-profiles.js --apply   # очищення
 ```

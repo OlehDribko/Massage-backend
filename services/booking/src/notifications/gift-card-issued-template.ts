@@ -97,7 +97,7 @@ export const renderIssuedGiftCardEmail = (payload: IssuedGiftCardPayload, brand:
         : `Bonjour ${oneLine(payload.recipient.firstName)}, ${giver} vous offre un moment de détente.`,
       paragraphs: [
         forGiver
-          ? `Voici la carte cadeau pour ${receiver}. Nous la lui avons également envoyée par e-mail ; elle peut aussi l’imprimer et la présenter lors du rendez-vous.`
+          ? `Voici la carte cadeau pour ${receiver}. Nous l’avons également envoyée par e-mail à ${receiver}. La carte peut aussi être imprimée et présentée lors du rendez-vous.`
           : "Présentez cette carte, sur votre téléphone ou imprimée, lors du rendez-vous.",
       ],
       blocks: [giftCardBlock(payload, brand)],

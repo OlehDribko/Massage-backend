@@ -390,6 +390,7 @@ const ISSUED_CARD_EXAMPLE = {
   giftCardRequestId: null,
   createdByProfileId: "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
   createdAt: "2026-12-02T09:00:00.000Z",
+  personalDataErasedAt: null,
   emails: {
     sender: { status: "sent", reason: null, requestedAt: "2026-12-02T09:00:00.000Z" },
     recipient: { status: "pending", reason: null, requestedAt: "2026-12-02T09:00:00.000Z" },
@@ -1342,7 +1343,7 @@ const paths = (): OpenApiDocument["paths"] => ({
       operationId: "issueGiftCard",
       tags: ["Admin: gift cards"],
       summary: "Issue a gift card and email it",
-      description: "A card sold outside the site (no payment, no code here). `kind: \"service\"` with `serviceId` (a bookable service = massage + duration; its name and duration are kept on the card; unknown or archived: `404 SERVICE_NOT_FOUND`) or `kind: \"amount\"` with `amountCents` (> 0, whole cents). `serialNumber`: 1–40 letters, digits, `-`, `/` or spaces, trimmed, unique regardless of case (`409 GIFT_CARD_SERIAL_TAKEN`). `sender` and `recipient`: first and last name (1–80), email. `issuedOn` (Paris date, default today); `validUntil` (default `issuedOn` + 6 calendar months, the last day of the month when that day does not exist; not before `issuedOn`). Optional `giftCardRequestId` (an existing request). The emails (giver and receiver; only the receiver's when both addresses are the same) are queued in the outbox in the same transaction and sent by the notifications worker; in a test environment only to approved test addresses. Requires `Idempotency-Key`: a repeat returns the card (`200`, `Idempotent-Replayed: true`) and queues nothing; the same key with another body is `422 IDEMPOTENCY_KEY_REUSED`. Verified administrator only.",
+      description: "A card sold outside the site (no payment, no code here). `kind: \"service\"` with `serviceId` (a bookable service = massage + duration; its name and duration are kept on the card; unknown or archived: `404 SERVICE_NOT_FOUND`) or `kind: \"amount\"` with `amountCents` (> 0, whole cents). `serialNumber`: 1–40 letters, digits, `-`, `/` or spaces, trimmed, unique regardless of case (`409 GIFT_CARD_SERIAL_TAKEN`). `sender` and `recipient`: first and last name (1–80), email. `issuedOn` (Paris date, default today); `validUntil` (default `issuedOn` + 6 calendar months, the last day of the month when that day does not exist; not before `issuedOn`). Optional `giftCardRequestId` (an existing request). Retention: 12 months after `validUntil` the names and emails are erased (`sender` and `recipient` become `null`, `personalDataErasedAt` is set); number, kind, service or amount, dates and author stay. The emails (giver and receiver; only the receiver's when both addresses are the same) are queued in the outbox in the same transaction and sent by the notifications worker; in a test environment only to approved test addresses. Requires `Idempotency-Key`: a repeat returns the card (`200`, `Idempotent-Replayed: true`) and queues nothing; the same key with another body is `422 IDEMPOTENCY_KEY_REUSED`. Verified administrator only.",
       security: PROTECTED,
       parameters: [idempotencyHeader("card to issue")],
       requestBody: {
@@ -1398,7 +1399,7 @@ const paths = (): OpenApiDocument["paths"] => ({
       operationId: "resendGiftCard",
       tags: ["Admin: gift cards"],
       summary: "Email the card again",
-      description: "`to`: `sender`, `recipient` or `both`. When both addresses are the same only the receiver's email is sent. Queued in the outbox like at issue. Requires `Idempotency-Key`: a repeat queues nothing (`changed: false`, `Idempotent-Replayed: true`). Verified administrator only.",
+      description: "`to`: `sender`, `recipient` or `both`. When both addresses are the same only the receiver's email is sent. A card whose names and emails were erased (retention) cannot be emailed: `409 GIFT_CARD_DATA_ERASED`. Queued in the outbox like at issue. Requires `Idempotency-Key`: a repeat queues nothing (`changed: false`, `Idempotent-Replayed: true`). Verified administrator only.",
       security: PROTECTED,
       parameters: [giftCardIdParam, idempotencyHeader("resend")],
       requestBody: { required: true, content: json(input(resendGiftCardSchema), { to: "recipient" }) },
@@ -1407,6 +1408,7 @@ const paths = (): OpenApiDocument["paths"] => ({
           "200": ok("Queued (or a repeat)", ref("GiftCardResendResult"), { giftCard: ISSUED_CARD_EXAMPLE, changed: true }),
           "400": errors("Invalid body or key", [validation("to"), INVALID_JSON]),
           "404": errors("No such card", [giftCardNotFoundError]),
+          "409": errors("Personal data erased", [{ message: "The names and emails of this card were erased (retention period): it cannot be emailed", code: "GIFT_CARD_DATA_ERASED" }]),
           "422": errors("Key reused for another request", [{ message: "This Idempotency-Key was already used for a different request", code: "IDEMPOTENCY_KEY_REUSED" }]),
         },
         adminOnly(),

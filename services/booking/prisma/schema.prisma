@@ -645,31 +645,34 @@ enum GiftCardKind {
 }
 
 model GiftCard {
-  id                 String           @id @default(uuid()) @db.Uuid
+  id                   String           @id @default(uuid()) @db.Uuid
   // As the admin typed it (trimmed), e.g. "CC-2026-0004".
-  serialNumber       String
+  serialNumber         String
   // lower(serialNumber): unique regardless of case.
-  serialKey          String           @unique
-  kind               GiftCardKind
-  serviceId          String?          @db.Uuid
-  service            Service?         @relation(fields: [serviceId], references: [id], onDelete: Restrict)
-  serviceName        String?
-  durationMinutes    Int?
-  amountCents        Int?
-  senderFirstName    String
-  senderLastName     String
-  senderEmail        String
-  recipientFirstName String
-  recipientLastName  String
-  recipientEmail     String
+  serialKey            String           @unique
+  kind                 GiftCardKind
+  serviceId            String?          @db.Uuid
+  service              Service?         @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  serviceName          String?
+  durationMinutes      Int?
+  amountCents          Int?
+  // Names and emails of the giver and the receiver; erased (all null) by the
+  // retention purge 12 months after validUntil (personalDataErasedAt set).
+  senderFirstName      String?
+  senderLastName       String?
+  senderEmail          String?
+  recipientFirstName   String?
+  recipientLastName    String?
+  recipientEmail       String?
+  personalDataErasedAt DateTime?        @db.Timestamptz(3)
   // Local dates (Europe/Paris).
-  issuedOn           DateTime         @db.Date
-  validUntil         DateTime         @db.Date
-  giftCardRequestId  String?          @db.Uuid
-  giftCardRequest    GiftCardRequest? @relation(fields: [giftCardRequestId], references: [id], onDelete: Restrict)
-  createdByProfileId String           @db.Uuid
-  createdBy          UserProfile      @relation(fields: [createdByProfileId], references: [id], onDelete: Restrict)
-  createdAt          DateTime         @db.Timestamptz(3)
+  issuedOn             DateTime         @db.Date
+  validUntil           DateTime         @db.Date
+  giftCardRequestId    String?          @db.Uuid
+  giftCardRequest      GiftCardRequest? @relation(fields: [giftCardRequestId], references: [id], onDelete: Restrict)
+  createdByProfileId   String           @db.Uuid
+  createdBy            UserProfile      @relation(fields: [createdByProfileId], references: [id], onDelete: Restrict)
+  createdAt            DateTime         @db.Timestamptz(3)
 
   @@index([createdAt])
   @@index([giftCardRequestId])
@@ -682,6 +685,7 @@ model GiftCardWriteRequest {
   idempotencyKey     String
   // "issue" or "resend".
   operation          String
+  // SHA-256 of the request (no personal data kept here).
   requestFingerprint String
   giftCardId         String      @db.Uuid
   createdAt          DateTime    @db.Timestamptz(3)

@@ -1,6 +1,7 @@
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { purgeExpiredGiftCards } from "../../src/modules/gift-cards/issued/issued-card.retention.js";
 import { DEFAULT_TUNING } from "../../src/notifications/config.js";
 import { createWorker } from "../../src/notifications/worker.js";
 import { createDatabase, type Database } from "../../src/shared/database/database.js";
@@ -213,5 +214,54 @@ describe("emails, resend and the list", () => {
     expect(page.body).toMatchObject({ page: 1, pageSize: 2, total: 3, giftCards: [{ serialNumber: "L-3" }, { serialNumber: "L-2" }] });
     expect((await request(stack.app).get(`${api}?pageSize=101`).set(bearer(users.admin))).status).toBe(400);
     expect((await request(stack.app).get(`${api}/00000000-0000-4000-8000-00000000dead`).set(bearer(users.admin))).body).toMatchObject({ code: "GIFT_CARD_NOT_FOUND" });
+  });
+});
+
+describe("retention: names and emails erased 12 months after validUntil", () => {
+  const parisNoon = (date: string) => new Date(`${date}T11:00:00Z`);
+
+  it("keeps them through validUntil + 12 months, erases them the day after, with the outbox and delivery copies; idempotent", async () => {
+    const card = cardOf(await issue({ kind: "amount", amountCents: 12000, serialNumber: "P-1", issuedOn: "2026-12-02", validUntil: "2027-06-02", ...people }));
+    const other = cardOf(await issue({ kind: "amount", amountCents: 5000, serialNumber: "P-2", issuedOn: "2026-12-02", validUntil: "2027-12-02", ...people }));
+    await worker().tick();
+    // The key record keeps a hash of the request, never the names or emails.
+    const fingerprints = await stack.db.query("admin", `SELECT "requestFingerprint" AS f FROM "GiftCardWriteRequest"`);
+    for (const row of z.array(z.object({ f: z.string() })).parse(fingerprints.rows)) {
+      expect(row.f).toMatch(/^[0-9a-f]{64}$/);
+    }
+
+    const timeZone = "Europe/Paris";
+    expect(await purgeExpiredGiftCards(database.prisma, parisNoon("2028-06-02"), { timeZone })).toMatchObject({ giftCards: 0, outboxEvents: 0, notificationDeliveries: 0 });
+    expect(await purgeExpiredGiftCards(database.prisma, parisNoon("2028-06-03"), { timeZone, dryRun: true })).toEqual({
+      today: "2028-06-03",
+      giftCards: 1,
+      outboxEvents: 2,
+      notificationDeliveries: 2,
+    });
+    expect((await getCard(card.id)).serialNumber).toBe("P-1");
+    expect(await purgeExpiredGiftCards(database.prisma, parisNoon("2028-06-03"), { timeZone })).toMatchObject({ giftCards: 1, outboxEvents: 2, notificationDeliveries: 2 });
+
+    const erased = await request(stack.app).get(`${api}/${card.id}`).set(bearer(users.admin)).expect(200);
+    expect(erased.body).toMatchObject({
+      giftCard: { serialNumber: "P-1", kind: "amount", amountCents: 12000, issuedOn: "2026-12-02", validUntil: "2027-06-02", sender: null, recipient: null, personalDataErasedAt: "2028-06-03T11:00:00.000Z" },
+    });
+    const payloads = await stack.db.query("admin", `SELECT payload::text AS p FROM "OutboxEvent" WHERE "aggregateId" = '${card.id}'`);
+    for (const row of z.array(z.object({ p: z.string() })).parse(payloads.rows)) {
+      expect(row.p).not.toMatch(/example\.invalid|Marie|Paul|Dupont|Martin/);
+      expect(row.p).toContain('"serialNumber": "P-1"');
+    }
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "NotificationDelivery" WHERE "bookingId" = '${card.id}' AND "recipientEmail" IS NOT NULL`)).toBe(0);
+    // The other card (valid longer) keeps its people.
+    expect((await request(stack.app).get(`${api}/${other.id}`).set(bearer(users.admin))).body).toMatchObject({ giftCard: { sender: { firstName: "Marie" }, personalDataErasedAt: null } });
+    // Nothing more to do; an erased card cannot be emailed again.
+    expect(await purgeExpiredGiftCards(database.prisma, parisNoon("2028-06-04"), { timeZone })).toMatchObject({ giftCards: 0, outboxEvents: 0, notificationDeliveries: 0 });
+    expect((await resend(card.id, "both")).body).toMatchObject({ code: "GIFT_CARD_DATA_ERASED" });
+  });
+
+  it("end-of-month validity: 28 February + 12 months", async () => {
+    await issue({ kind: "amount", amountCents: 1000, serialNumber: "P-3", issuedOn: "2026-08-31", ...people }).expect(201);
+    const timeZone = "Europe/Paris";
+    expect(await purgeExpiredGiftCards(database.prisma, parisNoon("2028-02-28"), { timeZone, dryRun: true })).toMatchObject({ giftCards: 0 });
+    expect(await purgeExpiredGiftCards(database.prisma, parisNoon("2028-02-29"), { timeZone, dryRun: true })).toMatchObject({ giftCards: 1 });
   });
 });

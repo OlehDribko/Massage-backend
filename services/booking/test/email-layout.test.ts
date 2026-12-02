@@ -51,6 +51,12 @@ describe("email layout", () => {
 });
 
 describe("marketing emails (client layout, Figma 791:853)", () => {
+  it("the footer shows only the studio details that are set (no hours without STUDIO_HOURS)", () => {
+    const email = emailTemplates.offersSubscriptionConfirmation("https://x.example.invalid/u", { ...TEST_BRAND, studio: { ...TEST_BRAND.studio, hours: null } });
+    expect(email.text).toContain("06 12 34 56 78 · studio@example.invalid\n1 rue de l'Exemple, 75001 Paris\n");
+    expect(email.text).not.toContain("10h");
+  });
+
   it("confirmation request: header photo, the link as a button and in the text; no unsubscribe sentence (not subscribed yet)", () => {
     const url = "https://massage-e9zb.vercel.app/marketing/confirm?token=abc.def";
     const email = emailTemplates.marketingConfirmationRequest(url, TEST_BRAND);

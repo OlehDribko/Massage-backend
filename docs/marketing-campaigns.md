@@ -58,7 +58,7 @@
   - **один масаж** (усі акції з однаковою назвою послуги): опис послуги з каталогу, скорочений до ~140 символів за словом. Для однієї тривалості — «72 €» / «au lieu de» / закреслене «85 €»; для кількох — рядок на кожну тривалість («1 h», ціна, «au lieu de», закреслена стара), від коротшої;
   - **кілька масажів**: замість опису — перелік: назва, під нею «1 h : 72 € au lieu de 85 €» для кожної тривалості;
   - **печатка** на межі фото й деталей: «−15 %» і «de remise»; якщо знижки різні — найбільша з «jusqu’à» над числом. Знижка — округлений відсоток від звичайної ціни.
-- **Під карткою:** «Places limitées : réservez votre créneau dès aujourd’hui.»; кнопка «Profiter de l’offre» → `FRONTEND_URL/reserver#sec-promotions`; дрібний текст `OFFER_SMALL_PRINT` («Offre valable sur réservation, dans la limite des créneaux disponibles.», уточнюється з власницею).
+- **Під карткою:** «Places limitées : réservez votre créneau dès aujourd’hui.»; кнопка «Profiter de l’offre» → `FRONTEND_URL/reserver#sec-promotions`; дрібний текст `OFFER_SMALL_PRINT` («Offre valable sur réservation, dans la limite des créneaux disponibles.», погоджено з власницею 2026-12-02).
 - **Підпис і підвал** з реченням про відписку й **особистим посиланням** `FRONTEND_URL/unsubscribe?token=…` (наявний токен `marketing_unsubscribe`).
 - **Заголовки (RFC 8058):**
   - `List-Unsubscribe: <PUBLIC_API_URL/api/marketing/subscriptions/unsubscribe/one-click?token=…>`;
@@ -75,7 +75,7 @@
 | `MARKETING_CAMPAIGN_DAILY_LIMIT` | Листів кампаній на добу (Париж), 1–300; за замовчуванням 150 (з маркетингом) |
 | `PUBLIC_API_URL` | Публічний `https://` origin цього API для відписки в один клік. **Потрібна для надсилання** |
 | `STUDIO_PHONE`, `STUDIO_EMAIL`, `STUDIO_ADDRESS` | Контакти студії в підвалі (спільні для всіх клієнтських листів, [notifications.md](notifications.md)). **Потрібні для надсилання кампаній** |
-| `STUDIO_HOURS` | Години роботи в підвалі; за замовчуванням «Mar – Dim, 10h – 19h» |
+| `STUDIO_HOURS` | Години роботи в підвалі; без значення за замовчуванням (не задано — не показуються) |
 | `EMAIL_ASSETS_URL` | Адреса картинок листів; за замовчуванням `FRONTEND_URL/email` |
 
 `MARKETING_SENDER_ADDRESS`, `MARKETING_SENDER_CONTACT` і `MARKETING_BOOKING_URL` (PR #65) прибрано: замість них — `STUDIO_*` і фіксована адреса `/reserver#sec-promotions`. Ніде на staging вони не задавались.

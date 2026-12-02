@@ -162,9 +162,6 @@ const campaignEnvSchema = z.object({
   ),
 });
 
-/** Default opening hours shown in the email footer (STUDIO_HOURS). */
-export const DEFAULT_STUDIO_HOURS = "Mar – Dim, 10h – 19h";
-
 const brandEnvSchema = z.object({
   STUDIO_PHONE: optionalNonEmpty.pipe(z.string().max(40, "must be at most 40 characters").optional()),
   STUDIO_EMAIL: optionalNonEmpty.pipe(z.email("must be a valid email address").optional()),
@@ -208,8 +205,8 @@ export type StudioDetails = {
   email: string | null;
   /** STUDIO_ADDRESS: postal address. */
   address: string | null;
-  /** STUDIO_HOURS: opening hours; default "Mar – Dim, 10h – 19h". */
-  hours: string;
+  /** STUDIO_HOURS: opening hours, e.g. "Mar – Dim, 10h – 19h"; not shown when not set. */
+  hours: string | null;
 };
 
 /** Branded client emails (docs/notifications.md, "Розкладка листів для клієнтів"). */
@@ -382,7 +379,7 @@ export const loadConfig = (env: EnvSource): ConfigResult => {
           phone: brand.data.STUDIO_PHONE ?? null,
           email: brand.data.STUDIO_EMAIL?.toLowerCase() ?? null,
           address: brand.data.STUDIO_ADDRESS ?? null,
-          hours: brand.data.STUDIO_HOURS ?? DEFAULT_STUDIO_HOURS,
+          hours: brand.data.STUDIO_HOURS ?? null,
         },
       },
     },

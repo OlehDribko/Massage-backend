@@ -35,7 +35,7 @@ export type Brand = {
   frontendUrl: string;
   /** EMAIL_ASSETS_URL without a trailing slash. */
   assetsUrl: string;
-  studio: { phone: string | null; email: string | null; address: string | null; hours: string };
+  studio: { phone: string | null; email: string | null; address: string | null; hours: string | null };
 };
 
 /** A block of its own markup (offer card, gift card) with its plain-text twin. */

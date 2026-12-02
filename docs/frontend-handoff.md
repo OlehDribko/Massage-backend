@@ -244,9 +244,11 @@ GET /api/admin/gift-cards?page=&pageSize= → { page, pageSize, total, giftCards
 GET /api/admin/gift-cards/{id} → { giftCard } | 404 GIFT_CARD_NOT_FOUND
 POST /api/admin/gift-cards/{id}/resend + Idempotency-Key { to: "sender"|"recipient"|"both" } → { giftCard, changed }
 GiftCard = { id, serialNumber, kind, service: { id, name, durationMinutes } | null, amountCents | null,
-  sender, recipient, issuedOn, validUntil, giftCardRequestId, createdByProfileId, createdAt,
+  sender | null, recipient | null, issuedOn, validUntil, giftCardRequestId, createdByProfileId, createdAt, personalDataErasedAt,
   emails: { sender: State | null, recipient: State } }   State = { status: "pending"|"sent"|"failed", reason, requestedAt }
-  sender = null, коли e-mail однакові (надсилається один лист — отримувачу).
+  emails.sender = null, коли e-mail однакові (надсилається один лист — отримувачу).
+  sender/recipient = null і personalDataErasedAt ≠ null — дані стерто через 12 міс. після validUntil: показуй «дані видалено»;
+  resend такої карти → 409 GIFT_CARD_DATA_ERASED.
 Кампанії: нове необов'язкове поле offerTitle (≤ 80) у POST/PATCH і відповідях — заголовок картки акції
   (назва масажу чи категорії; null → «Offre de saison»). CampaignOffer має serviceDescription.
 Кнопка листа акції веде на /reserver#sec-promotions — потрібен якір блоку «Promotions en cours».

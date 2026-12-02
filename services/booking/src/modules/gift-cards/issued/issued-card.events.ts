@@ -37,18 +37,35 @@ export type IssuedGiftCardPayloadV1 = {
  * Who gets an email for `to`: the giver and/or the receiver. When both
  * addresses are the same, only the receiver's email is sent (once).
  */
-export const audiencesFor = (card: Pick<GiftCard, "senderEmail" | "recipientEmail">, to: "sender" | "recipient" | "both"): GiftCardAudience[] => {
+export const audiencesFor = (card: { senderEmail: string | null; recipientEmail: string | null }, to: "sender" | "recipient" | "both"): GiftCardAudience[] => {
   if (card.senderEmail === card.recipientEmail) {
     return ["recipient"];
   }
   return to === "both" ? ["sender", "recipient"] : [to];
 };
 
+type Person = { firstName: string; lastName: string; email: string };
+
+/** The giver and the receiver, or null once the retention purge erased them. */
+export const peopleOf = (card: GiftCard): { sender: Person; recipient: Person } | null =>
+  card.senderFirstName === null || card.senderLastName === null || card.senderEmail === null ||
+  card.recipientFirstName === null || card.recipientLastName === null || card.recipientEmail === null
+    ? null
+    : {
+        sender: { firstName: card.senderFirstName, lastName: card.senderLastName, email: card.senderEmail },
+        recipient: { firstName: card.recipientFirstName, lastName: card.recipientLastName, email: card.recipientEmail },
+      };
+
+/** Writes one event per audience; the card must still have its people (not erased). */
 export const recordIssuedGiftCardEvents = async (
   tx: Prisma.TransactionClient,
   card: GiftCard,
   { audiences, reason, key, at }: { audiences: GiftCardAudience[]; reason: "issued" | "resent"; key: string; at: Date },
 ): Promise<void> => {
+  const people = peopleOf(card);
+  if (people === null) {
+    throw new Error("gift card personal data erased: nothing to email");
+  }
   for (const audience of audiences) {
     const payload: IssuedGiftCardPayloadV1 = {
       giftCardId: card.id,
@@ -56,8 +73,8 @@ export const recordIssuedGiftCardEvents = async (
       kind: card.kind,
       service: card.kind === "service" && card.serviceName !== null && card.durationMinutes !== null ? { name: card.serviceName, durationMinutes: card.durationMinutes } : null,
       amountCents: card.amountCents,
-      sender: { firstName: card.senderFirstName, lastName: card.senderLastName, email: card.senderEmail },
-      recipient: { firstName: card.recipientFirstName, lastName: card.recipientLastName, email: card.recipientEmail },
+      sender: people.sender,
+      recipient: people.recipient,
       issuedOn: localDateFromDb(card.issuedOn),
       validUntil: localDateFromDb(card.validUntil),
       audience,

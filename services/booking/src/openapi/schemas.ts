@@ -485,13 +485,16 @@ export const giftCardSchema = z
       .nullable()
       .meta({ description: "service cards: the service at issue (snapshot); null for amount cards" }),
     amountCents: cents.nullable().meta({ description: "amount cards: integer euro cents; null for service cards" }),
-    sender: giftCardPerson.meta({ description: "Who gives the card" }),
-    recipient: giftCardPerson.meta({ description: "Who receives it" }),
+    sender: giftCardPerson.nullable().meta({ description: "Who gives the card; null once erased (retention: 12 months after validUntil)" }),
+    recipient: giftCardPerson.nullable().meta({ description: "Who receives it; null once erased (retention)" }),
     issuedOn: localDate,
     validUntil: localDate,
     giftCardRequestId: uuid.nullable().meta({ description: "The client's request this card answers, if any" }),
     createdByProfileId: uuid,
     createdAt: instant,
+    personalDataErasedAt: instant
+      .nullable()
+      .meta({ description: "When the names and emails were erased (12 months after validUntil); null while kept. Show as \"données supprimées\"" }),
     emails: z
       .strictObject({
         sender: giftCardEmailState.meta({ description: "The giver's latest email; null when the giver gets none (same address as the receiver)" }),

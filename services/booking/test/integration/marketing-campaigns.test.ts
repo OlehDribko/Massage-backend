@@ -24,6 +24,7 @@ const ENV = {
   STUDIO_PHONE: "06 12 34 56 78",
   STUDIO_EMAIL: "contact@example.invalid",
   STUDIO_ADDRESS: "1 rue de l'Exemple, 75001 Paris",
+  STUDIO_HOURS: "Mar – Dim, 10h – 19h",
   PUBLIC_API_URL: "https://api.example.invalid",
 };
 
@@ -49,7 +50,7 @@ const senderConfig = (dailyLimit: number): CampaignSendingConfig => ({
   brand: {
     frontendUrl: ENV.FRONTEND_URL,
     assetsUrl: `${ENV.FRONTEND_URL}/email`,
-    studio: { phone: ENV.STUDIO_PHONE, email: ENV.STUDIO_EMAIL, address: ENV.STUDIO_ADDRESS, hours: "Mar – Dim, 10h – 19h" },
+    studio: { phone: ENV.STUDIO_PHONE, email: ENV.STUDIO_EMAIL, address: ENV.STUDIO_ADDRESS, hours: ENV.STUDIO_HOURS },
   },
   publicApiUrl: ENV.PUBLIC_API_URL,
   recipientAllowlist: null,

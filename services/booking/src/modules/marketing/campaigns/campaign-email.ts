@@ -100,7 +100,7 @@ export const formatPeriod = (startsOn: LocalDate, endsOn: LocalDate, { year = tr
 /** The fixed name shown to clients. */
 export const OFFER_TITLE = "Offre de saison";
 
-/** Small print under the button (to be confirmed with the owner). */
+/** Small print under the button (agreed with the owner, 2026-12-02). */
 export const OFFER_SMALL_PRINT = "Offre valable sur réservation, dans la limite des créneaux disponibles.";
 
 const DESCRIPTION_MAX = 140;

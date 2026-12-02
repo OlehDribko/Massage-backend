@@ -172,7 +172,7 @@ describe("configuration of campaigns and client emails", () => {
     expect(loaded.ok && loaded.config.emailBrand).toEqual({
       frontendUrl: "https://front.example.invalid",
       assetsUrl: "https://front.example.invalid/email",
-      studio: { phone: null, email: null, address: null, hours: "Mar – Dim, 10h – 19h" },
+      studio: { phone: null, email: null, address: null, hours: null },
     });
   });
 

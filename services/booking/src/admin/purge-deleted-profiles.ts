@@ -1,4 +1,5 @@
-// Retention purge of deleted accounts: erases the contacts kept in the
+// Retention purge: personal data of issued gift cards 12 months after their
+// validUntil (docs/gift-card-requests.md), and of deleted accounts: erases the contacts kept in the
 // bookings, gift card requests, outbox events and client email deliveries of
 // accounts deleted more than the retention period ago
 // (docs/auth-and-profiles.md, "Строк зберігання").
@@ -17,6 +18,8 @@ import {
   purgeExpiredDeletedProfiles,
 } from "../modules/profiles/retention-purge.js";
 import { createDatabase } from "../shared/database/database.js";
+import { purgeExpiredGiftCards } from "../modules/gift-cards/issued/issued-card.retention.js";
+import { DEFAULT_BOOKING_RULES } from "../modules/schedule/booking-rules.js";
 import { parseDatabaseUrl } from "../shared/database/database-url.js";
 import { describeDatabaseFailure } from "./database-failure.js";
 
@@ -97,7 +100,10 @@ const main = async (): Promise<number> => {
     logger.info({ connectMs: Date.now() - startedAt }, "database connected");
 
     stage = "purge";
-    const result = await purgeExpiredDeletedProfiles(database.prisma, new Date(), { retentionDays, dryRun });
+    const startedPurge = new Date();
+    const result = await purgeExpiredDeletedProfiles(database.prisma, startedPurge, { retentionDays, dryRun });
+    // Issued gift cards: names and emails 12 months after validUntil.
+    const cards = await purgeExpiredGiftCards(database.prisma, startedPurge, { timeZone: DEFAULT_BOOKING_RULES.timeZone, dryRun });
     // Counts only: no ids, names or addresses in the log.
     logger.info(
       {
@@ -107,6 +113,9 @@ const main = async (): Promise<number> => {
         giftCardRequests: result.giftCardRequests,
         outboxEvents: result.outboxEvents,
         notificationDeliveries: result.notificationDeliveries,
+        giftCards: cards.giftCards,
+        giftCardOutboxEvents: cards.outboxEvents,
+        giftCardDeliveries: cards.notificationDeliveries,
         dryRun,
       },
       apply ? "retention purge done" : "dry run: nothing changed (add --apply)",
