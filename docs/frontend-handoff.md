@@ -230,6 +230,19 @@ cancelled = закрита (помилкова / дубль / відкликан
    «Перенести до …» — включно; «Скасувати до …» (cancelUntil = startsAt) — виключно. Доступність кнопок і далі лише з allowedActions.
 ```
 
+## Дарувальник необов'язковий (гілка `feature/gift-card-optional-sender`)
+
+```
+POST /api/admin/gift-cards: sender необов'язковий — відсутній, null, {} чи лише порожні рядки = без дарувальника.
+  Якщо є: firstName?, lastName?, email? — кожне необов'язкове, "" = відсутнє. recipient — як і раніше, обов'язковий.
+GiftCard.sender: null | { firstName: string|null, lastName: string|null, email: string|null }
+  sender = null і personalDataErasedAt = null → дарувальника не вказано; personalDataErasedAt ≠ null → дані стерто.
+emails.sender = null, якщо листа дарувальнику не було (немає e-mail або він збігається з отримувачевим).
+POST /api/admin/gift-cards/{id}/resend:
+  { to: "sender" } без e-mail дарувальника → 409 GIFT_CARD_SENDER_EMAIL_MISSING (ключ не витрачено);
+  { to: "both" } без нього → лише лист отримувачу. Кнопку «дарувальнику» можна ховати, коли sender?.email == null.
+```
+
 ## Листи клієнту про записи й «Demande reçue» (гілка `feature/client-booking-emails`)
 
 ```

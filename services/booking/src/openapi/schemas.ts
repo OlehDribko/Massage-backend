@@ -467,6 +467,7 @@ export const adminGiftCardRequestListSchema = z
 // --- Admin issued gift cards ------------------------------------------------------
 
 const giftCardPerson = z.strictObject({ firstName: z.string(), lastName: z.string(), email: z.string() });
+const giftCardSender = z.strictObject({ firstName: z.string().nullable(), lastName: z.string().nullable(), email: z.string().nullable() });
 const giftCardEmailState = z
   .strictObject({
     status: z.enum(["pending", "sent", "failed"]).meta({ description: "pending: queued or retried (also while emails are off on the server); sent: accepted by the provider (not delivered); failed: not sent" }),
@@ -485,7 +486,10 @@ export const giftCardSchema = z
       .nullable()
       .meta({ description: "service cards: the service at issue (snapshot); null for amount cards" }),
     amountCents: cents.nullable().meta({ description: "amount cards: integer euro cents; null for service cards" }),
-    sender: giftCardPerson.nullable().meta({ description: "Who gives the card; null once erased (retention: 12 months after validUntil)" }),
+    sender: giftCardSender.nullable().meta({
+      description:
+        "Who gives the card (optional): null when no giver was given, or once erased (retention: 12 months after validUntil; personalDataErasedAt tells which); any field may be null",
+    }),
     recipient: giftCardPerson.nullable().meta({ description: "Who receives it; null once erased (retention)" }),
     issuedOn: localDate,
     validUntil: localDate,
@@ -497,7 +501,7 @@ export const giftCardSchema = z
       .meta({ description: "When the names and emails were erased (12 months after validUntil); null while kept. Show as \"données supprimées\"" }),
     emails: z
       .strictObject({
-        sender: giftCardEmailState.meta({ description: "The giver's latest email; null when the giver gets none (same address as the receiver)" }),
+        sender: giftCardEmailState.meta({ description: "The giver's latest email; null when the giver gets none (no giver's address, or the same as the receiver's)" }),
         recipient: giftCardEmailState.meta({ description: "The receiver's latest email" }),
       })
       .meta({ description: "State of the latest email of each recipient" }),

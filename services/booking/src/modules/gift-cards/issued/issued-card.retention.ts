@@ -16,7 +16,7 @@ export type GiftCardPurgeResult = {
   today: LocalDate;
   /** Cards erased now (dry run: would be). */
   giftCards: number;
-  /** Outbox events (gift_card.issued) whose payload lost the names and emails now. */
+  /** Outbox events (gift_card.issued, gift_card.sent) whose payload lost the names and emails now. */
   outboxEvents: number;
   /** Emails whose recipient address was erased now. */
   notificationDeliveries: number;
@@ -34,7 +34,7 @@ const cardsWhere = (today: LocalDate) => Prisma.sql`
 
 /** Events whose email is still being sent are left for a later run (the worker reads the payload). */
 const eventsWhere = (today: LocalDate) => Prisma.sql`
-  o.type = 'gift_card.issued'
+  o.type IN ('gift_card.issued', 'gift_card.sent')
   AND o."aggregateId" IN (${expiredCards(today)})
   AND (o.payload -> 'sender' <> 'null'::jsonb OR o.payload -> 'recipient' <> 'null'::jsonb)
   AND NOT EXISTS (SELECT 1 FROM "NotificationDelivery" d WHERE d."eventId" = o.id AND d.status IN ('pending', 'in_progress'))`;
@@ -42,7 +42,7 @@ const eventsWhere = (today: LocalDate) => Prisma.sql`
 const deliveriesWhere = (today: LocalDate) => Prisma.sql`
   d."recipientEmail" IS NOT NULL
   AND d.status IN ('accepted', 'failed', 'skipped')
-  AND d."eventId" IN (SELECT o.id FROM "OutboxEvent" o WHERE o.type = 'gift_card.issued' AND o."aggregateId" IN (${expiredCards(today)}))`;
+  AND d."eventId" IN (SELECT o.id FROM "OutboxEvent" o WHERE o.type IN ('gift_card.issued', 'gift_card.sent') AND o."aggregateId" IN (${expiredCards(today)}))`;
 
 /**
  * Idempotent: only rows with something left to erase are written, so a

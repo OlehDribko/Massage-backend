@@ -207,7 +207,9 @@
 |---|---|
 | `serialNumber` | Як ввів адмін (обрізаний), 1–40 символів: літери, цифри, `-`, `/`, пробіл. Унікальний без урахування регістру (`serialKey` = нижній регістр, унікальний ключ БД) → `409 GIFT_CARD_SERIAL_TAKEN` |
 | `kind` | `service`: `serviceId` (рядок `Service` = масаж + тривалість, не архівний) і знімок `serviceName`, `durationMinutes`. `amount`: `amountCents` (> 0, цілі центи) |
-| `sender*`, `recipient*` | Ім'я, прізвище (1–80), e-mail (нижній регістр) того, хто дарує, і того, хто отримує. Обидва e-mail обов'язкові; можуть збігатися. Стираються через 12 місяців після `validUntil` (див. «Строк зберігання» нижче) |
+| `recipient*` | Ім'я, прізвище (1–80), e-mail (нижній регістр) того, хто отримує. Обов'язкові |
+| `sender*` | Дарувальник — **необов'язковий** (рішення власниці 2026-12-02). Кожне з полів — ім'я, прізвище (1–80), e-mail — можна не вказувати; `""` і пробіли означають те саме, що відсутнє поле. `sender` відсутній, `null`, `{}` чи з порожніх рядків → дарувальника немає (`sender: null` у відповіді). E-mail може збігатися з отримувачевим |
+| | Обидва стираються через 12 місяців після `validUntil` (див. «Строк зберігання» нижче). `personalDataErasedAt` відрізняє стерті дані від анонімного дарувальника |
 | `personalDataErasedAt` | Коли імена й e-mail стерто; `NULL`, поки збережені |
 | `issuedOn`, `validUntil` | Локальні дати Europe/Paris. `issuedOn` — за замовчуванням сьогодні; `validUntil` — за замовчуванням `issuedOn` + 6 календарних місяців, а якщо такого дня немає — останній день місяця (31 серпня → 28/29 лютого). Не раніше `issuedOn` |
 | `giftCardRequestId` | Необов'язково: заявка, за якою видано карту (має існувати) |
@@ -222,7 +224,7 @@
 | `POST /api/admin/gift-cards` + `Idempotency-Key` | `201 { giftCard }`. Повтор з тим самим ключем і тілом → `200` + `Idempotent-Replayed: true`, нових листів немає. Той самий ключ з іншим тілом → `422 IDEMPOTENCY_KEY_REUSED`. Помилки: `400 VALIDATION_FAILED` з `errors[].field`, `404 SERVICE_NOT_FOUND`, `409 GIFT_CARD_SERIAL_TAKEN` |
 | `GET /api/admin/gift-cards?page=&pageSize=` | `200 { page, pageSize, total, giftCards }` — від новіших; пагінація як у заявок |
 | `GET /api/admin/gift-cards/:id` | `200 { giftCard }` або `404 GIFT_CARD_NOT_FOUND` |
-| `POST /api/admin/gift-cards/:id/resend` + `Idempotency-Key` `{ "to": "sender" \| "recipient" \| "both" }` | `200 { giftCard, changed }`. Повтор → `changed: false`, нових листів немає. Карта зі стертими даними — `409 GIFT_CARD_DATA_ERASED` |
+| `POST /api/admin/gift-cards/:id/resend` + `Idempotency-Key` `{ "to": "sender" \| "recipient" \| "both" }` | `200 { giftCard, changed }`. Повтор → `changed: false`, нових листів немає. Карта зі стертими даними — `409 GIFT_CARD_DATA_ERASED`. `to: "sender"` без e-mail дарувальника — `409 GIFT_CARD_SENDER_EMAIL_MISSING` (нічого не записано, ключ не витрачено); `both` без нього — лише лист отримувачу |
 
 Тіло видачі:
 ```json
@@ -238,22 +240,25 @@
 - `pending` — у черзі чи на повторі, а також коли листи на сервері вимкнено;
 - `sent` — прийнято Brevo;
 - `failed` — не надіслано, з кодом у `reason` (напр. `recipient_not_allowed` на staging);
-- `sender: null` — коли адреси однакові.
+- `sender: null` — коли листа дарувальнику немає: його e-mail не вказано або він збігається з отримувачевим.
 
-**Листи** — події outbox `gift_card.issued` (агрегат `gift_card`, по одній на одержувача), записані в тій самій транзакції, що й карта чи повторне надсилання. Їх надсилає наявний обробник Notifications, з наявним allowlist тестових адрес.
-- Якщо e-mail збігаються, надсилається один лист — варіант для отримувача.
+**Листи** — події outbox `gift_card.sent` (агрегат `gift_card`, по одній на одержувача), записані в тій самій транзакції, що й карта чи повторне надсилання. Їх надсилає наявний обробник Notifications, з наявним allowlist тестових адрес.
+- Якщо e-mail збігаються або e-mail дарувальника не вказано, надсилається один лист — варіант для отримувача.
+- Без імені дарувальника лист отримувачу дарувальника не згадує взагалі: тема «Une carte cadeau pour vous», вступ «Bonjour {ім'я}, un moment de détente vous est offert.», без рядка «offert par …» на карті. Неповне ім'я (лише ім'я чи прізвище) — як вказано. Лист дарувальнику без імені — «Bonjour, merci pour votre confiance !».
 - Доставка має `recipientRole = client`, а `bookingId` містить id карти.
 - Вигляд листів — [notifications.md](notifications.md), розділ 15.
 
 **Сумісність.** Міграція розширює CHECK `OutboxEvent_type_known`, `OutboxEvent_aggregate_type` і `NotificationDelivery_event_type` на `gift_card.issued` (DROP + ADD). Старіша версія обробника таких подій не бере: вона планує лише типи, які знає. Видача доступна лише в новій версії API.
 
+**Необов'язковий дарувальник (2026-12-02).** Міграція `20261205120000_gift_card_optional_sender` послаблює `GiftCard_people` (поля дарувальника необов'язкові, поки дані не стерто) і додає тип `gift_card.sent`. Новий тип замість `gift_card.issued` — бо версія до цієї обробляє `gift_card.issued` лише з повним дарувальником: під час розгортання вона позначила б подію без нього `invalid`, і лист пропав би. Новий тип вона пропускає. Ця версія читає обидва типи: події `gift_card.issued`, що лишились у черзі, надсилаються, а стан листів і строк зберігання враховують обидва. Перевірено тестом «versions» у `test/integration/gift-cards-issued.test.ts`.
+
 ### Строк зберігання (рішення власника 2026-12-02)
 
 Через **12 місяців після `validUntil`** (з наступного дня після `validUntil` + 12 календарних місяців за Парижем; кінець місяця обрізається, як у PostgreSQL та API) стираються:
 - `senderFirstName`, `senderLastName`, `senderEmail`, `recipientFirstName`, `recipientLastName`, `recipientEmail` → `NULL`; виставляється `personalDataErasedAt`;
-- копії в `OutboxEvent.payload` подій `gift_card.issued`: `sender` і `recipient` → JSON `null`. Події, лист яких ще надсилається, лишаються до наступного запуску;
+- копії в `OutboxEvent.payload` подій `gift_card.issued` і `gift_card.sent`: `sender` і `recipient` → JSON `null`. Події, лист яких ще надсилається, лишаються до наступного запуску;
 - `NotificationDelivery.recipientEmail` цих листів → `NULL`.
 
-Лишаються номер, вид, послуга чи сума, дати, хто й коли видав, стан листів. API повертає `sender: null`, `recipient: null` і `personalDataErasedAt`; адмінка показує «дані видалено». Перевірка БД `GiftCard_people` допускає або всі шість полів, або жодного разом з `personalDataErasedAt`.
+Лишаються номер, вид, послуга чи сума, дати, хто й коли видав, стан листів. API повертає `sender: null`, `recipient: null` і `personalDataErasedAt`; адмінка показує «дані видалено». Перевірка БД `GiftCard_people` допускає або дані (отримувач — усі три поля, дарувальник — будь-які з трьох), або жодного поля разом з `personalDataErasedAt`.
 
 Запускається тією самою ручною командою, що й строк зберігання видалених акаунтів ([auth-and-profiles.md](auth-and-profiles.md), розділ 14): `node dist/admin/purge-deleted-profiles.js [--apply]`. У лозі є лічильники `giftCards`, `giftCardOutboxEvents`, `giftCardDeliveries`. Функція `purgeExpiredGiftCards` ідемпотентна; сухий прогін рахує, що буде змінено.

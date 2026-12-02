@@ -1,5 +1,6 @@
 import type { GiftCard, Prisma } from "../../../generated/prisma/client.js";
 import { localDateFromDb } from "../../schedule/zoned-time.js";
+import type { GiftCardSender } from "./issued-card.schema.js";
 
 /**
  * Outbox events of an issued gift card, for the Notifications component (the
@@ -10,8 +11,15 @@ import { localDateFromDb } from "../../schedule/zoned-time.js";
  *
  * Contract (schemaVersion 1), consumer: src/notifications/gift-card-issued-contract.ts.
  * The payload is the card as it is now; the consumer reads no other table.
+ *
+ * Written as gift_card.sent since the giver became optional (2026-12-02):
+ * releases before it handle only gift_card.issued (giver required) and so
+ * skip these events instead of failing them during a rolling deploy.
+ * gift_card.issued events of earlier releases are still read.
  */
-export const ISSUED_GIFT_CARD_EVENT = "gift_card.issued";
+export const ISSUED_GIFT_CARD_EVENT = "gift_card.sent";
+/** Both event types of the card's emails (earlier releases wrote gift_card.issued). */
+export const GIFT_CARD_EMAIL_EVENT_TYPES = ["gift_card.issued", "gift_card.sent"];
 export const ISSUED_GIFT_CARD_AGGREGATE = "gift_card";
 export const ISSUED_GIFT_CARD_SCHEMA_VERSION = 1;
 
@@ -23,7 +31,8 @@ export type IssuedGiftCardPayloadV1 = {
   kind: "service" | "amount";
   service: { name: string; durationMinutes: number } | null;
   amountCents: number | null;
-  sender: { firstName: string; lastName: string; email: string };
+  /** null when no giver was given; any field may be null. */
+  sender: GiftCardSender | null;
   recipient: { firstName: string; lastName: string; email: string };
   issuedOn: string;
   validUntil: string;
@@ -34,11 +43,13 @@ export type IssuedGiftCardPayloadV1 = {
 };
 
 /**
- * Who gets an email for `to`: the giver and/or the receiver. When both
- * addresses are the same, only the receiver's email is sent (once).
+ * Who gets an email for `to`: the giver and/or the receiver. The giver only
+ * with an address of their own: when there is none, or it is the receiver's,
+ * only the receiver's email is sent (once). `to: "sender"` without a giver's
+ * address is refused before (GIFT_CARD_SENDER_EMAIL_MISSING).
  */
 export const audiencesFor = (card: { senderEmail: string | null; recipientEmail: string | null }, to: "sender" | "recipient" | "both"): GiftCardAudience[] => {
-  if (card.senderEmail === card.recipientEmail) {
+  if (card.senderEmail === null || card.senderEmail === card.recipientEmail) {
     return ["recipient"];
   }
   return to === "both" ? ["sender", "recipient"] : [to];
@@ -46,15 +57,17 @@ export const audiencesFor = (card: { senderEmail: string | null; recipientEmail:
 
 type Person = { firstName: string; lastName: string; email: string };
 
-/** The giver and the receiver, or null once the retention purge erased them. */
-export const peopleOf = (card: GiftCard): { sender: Person; recipient: Person } | null =>
-  card.senderFirstName === null || card.senderLastName === null || card.senderEmail === null ||
-  card.recipientFirstName === null || card.recipientLastName === null || card.recipientEmail === null
-    ? null
-    : {
-        sender: { firstName: card.senderFirstName, lastName: card.senderLastName, email: card.senderEmail },
-        recipient: { firstName: card.recipientFirstName, lastName: card.recipientLastName, email: card.recipientEmail },
-      };
+/** The giver (null when none was given) and the receiver; null once the retention purge erased them. */
+export const peopleOf = (card: GiftCard): { sender: GiftCardSender | null; recipient: Person } | null => {
+  if (card.personalDataErasedAt !== null || card.recipientFirstName === null || card.recipientLastName === null || card.recipientEmail === null) {
+    return null;
+  }
+  const sender = { firstName: card.senderFirstName, lastName: card.senderLastName, email: card.senderEmail };
+  return {
+    sender: sender.firstName === null && sender.lastName === null && sender.email === null ? null : sender,
+    recipient: { firstName: card.recipientFirstName, lastName: card.recipientLastName, email: card.recipientEmail },
+  };
+};
 
 /** Writes one event per audience; the card must still have its people (not erased). */
 export const recordIssuedGiftCardEvents = async (

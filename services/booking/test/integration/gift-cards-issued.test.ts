@@ -106,7 +106,7 @@ describe("issuing a card", () => {
       },
     });
     const card = cardOf(created);
-    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent" WHERE type = 'gift_card.issued'`)).toBe(2);
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent" WHERE type = 'gift_card.sent'`)).toBe(2);
 
     await worker().tick();
     expect(fake.sent.map((email) => [email.to, email.subject]).sort()).toEqual([
@@ -214,6 +214,97 @@ describe("emails, resend and the list", () => {
     expect(page.body).toMatchObject({ page: 1, pageSize: 2, total: 3, giftCards: [{ serialNumber: "L-3" }, { serialNumber: "L-2" }] });
     expect((await request(stack.app).get(`${api}?pageSize=101`).set(bearer(users.admin))).status).toBe(400);
     expect((await request(stack.app).get(`${api}/00000000-0000-4000-8000-00000000dead`).set(bearer(users.admin))).body).toMatchObject({ code: "GIFT_CARD_NOT_FOUND" });
+  });
+});
+
+describe("the giver is optional (owner's decision 2026-12-02)", () => {
+  const recipientOnly = { recipient: people.recipient };
+
+  it("no giver: sender null, one email to the receiver that does not mention a giver; {} and blanks mean the same", async () => {
+    const created = await issue({ kind: "amount", amountCents: 12000, serialNumber: "A-1", ...recipientOnly });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ giftCard: { sender: null, recipient: { firstName: "Paul" }, personalDataErasedAt: null, emails: { sender: null, recipient: { status: "pending" } } } });
+    const blanks: [string, object | null][] = [["A-2", null], ["A-3", {}], ["A-4", { firstName: "", lastName: " ", email: "" }]];
+    for (const [serial, sender] of blanks) {
+      expect((await issue({ kind: "amount", amountCents: 12000, serialNumber: serial, sender, ...recipientOnly })).body, serial).toMatchObject({ giftCard: { sender: null, emails: { sender: null } } });
+    }
+    // The database keeps an anonymous giver apart from erased data.
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "GiftCard" WHERE "senderFirstName" IS NULL AND "senderEmail" IS NULL AND "personalDataErasedAt" IS NULL`)).toBe(4);
+
+    await worker().tick();
+    expect(fake.sent).toHaveLength(4);
+    for (const email of fake.sent) {
+      expect(email.to).toBe("paul@example.invalid");
+      expect(email.subject).toBe("Une carte cadeau pour vous");
+      expect(email.text).toContain("Bonjour Paul, un moment de détente vous est offert.");
+      expect(`${email.html}${email.text}`).not.toMatch(/offert par|vous offre/);
+    }
+  });
+
+  it("a giver's address without a name: two emails, the giver greeted without a name; a partial name as given", async () => {
+    const card = cardOf(await issue({ kind: "amount", amountCents: 12000, serialNumber: "A-5", sender: { email: "Marie@Example.invalid" }, ...recipientOnly }));
+    expect((await request(stack.app).get(`${api}/${card.id}`).set(bearer(users.admin))).body).toMatchObject({
+      giftCard: { sender: { firstName: null, lastName: null, email: "marie@example.invalid" } },
+    });
+    await issue({ kind: "amount", amountCents: 12000, serialNumber: "A-6", sender: { firstName: "Marie" }, ...recipientOnly }).expect(201);
+    await worker().tick();
+    const byKey = new Map(fake.sent.map((email) => [`${email.to} ${email.subject}`, email]));
+    expect([...byKey.keys()].sort()).toEqual([
+      "marie@example.invalid Votre carte cadeau pour Paul Martin est prête",
+      "paul@example.invalid Marie vous offre une carte cadeau",
+      "paul@example.invalid Une carte cadeau pour vous",
+    ]);
+    expect(byKey.get("marie@example.invalid Votre carte cadeau pour Paul Martin est prête")?.text).toContain("Bonjour, merci pour votre confiance !");
+  });
+
+  it("resend without a giver's address: sender is 409 GIFT_CARD_SENDER_EMAIL_MISSING (nothing queued, key not used up); both emails the receiver only", async () => {
+    const card = cardOf(await issue({ kind: "amount", amountCents: 12000, serialNumber: "A-7", sender: { firstName: "Marie", lastName: "Dupont" }, ...recipientOnly }));
+    const events = () => countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent" WHERE "aggregateId" = '${card.id}'`);
+    expect(await events()).toBe(1);
+    const refused = await resend(card.id, "sender", "gift-anon-0001");
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ code: "GIFT_CARD_SENDER_EMAIL_MISSING" });
+    expect(await events()).toBe(1);
+    // The key was not used up: the same key works for another request.
+    expect((await resend(card.id, "both", "gift-anon-0001")).body).toMatchObject({ changed: true, giftCard: { emails: { sender: null } } });
+    expect(await events()).toBe(2);
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent" WHERE "aggregateId" = '${card.id}' AND payload ->> 'audience' = 'sender'`)).toBe(0);
+  });
+
+  it("versions: an event of the earlier type (gift_card.issued) is still sent and counted; an older process skips gift_card.sent", async () => {
+    const card = cardOf(await issue({ kind: "amount", amountCents: 12000, serialNumber: "A-8", ...people }));
+    // An older process handles only the types it knew: it plans nothing of this release's events.
+    const older = createWorker({
+      prisma: database.prisma,
+      provider: fake.provider,
+      logger: createCapturingLogger().logger,
+      workerId: "worker-older",
+      studioEmail: "studio@example.invalid",
+      senderName: "Studio",
+      recipientAllowlist: null,
+      brand: TEST_BRAND,
+      tuning: DEFAULT_TUNING,
+      handledEventTypes: ["booking.created", "booking.rescheduled", "booking.cancelled", "gift_card_request.created", "gift_card_request.received", "gift_card.issued"],
+      now,
+    });
+    expect(await older.tick()).toEqual({ planned: 0, handled: 0 });
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "NotificationEvent"`)).toBe(0);
+
+    // Events written by the earlier release (type gift_card.issued, complete giver).
+    await stack.db.query("admin", `UPDATE "OutboxEvent" SET type = 'gift_card.issued' WHERE "aggregateId" = '${card.id}'`);
+    await worker().tick();
+    expect(fake.sent).toHaveLength(2);
+    expect((await getCard(card.id)).emails).toMatchObject({ sender: { status: "sent" }, recipient: { status: "sent" } });
+  });
+
+  it("retention erases an anonymous card's receiver too; erased data stays apart from an anonymous giver", async () => {
+    const card = cardOf(await issue({ kind: "amount", amountCents: 1000, serialNumber: "A-9", issuedOn: "2026-12-02", validUntil: "2027-06-02", ...recipientOnly }));
+    await worker().tick();
+    expect((await getCard(card.id)).serialNumber).toBe("A-9");
+    expect(await purgeExpiredGiftCards(database.prisma, new Date("2028-06-03T11:00:00Z"), { timeZone: "Europe/Paris" })).toMatchObject({ giftCards: 1, outboxEvents: 1, notificationDeliveries: 1 });
+    expect((await request(stack.app).get(`${api}/${card.id}`).set(bearer(users.admin))).body).toMatchObject({
+      giftCard: { sender: null, recipient: null, personalDataErasedAt: "2028-06-03T11:00:00.000Z" },
+    });
   });
 });
 

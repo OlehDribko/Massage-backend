@@ -6,13 +6,27 @@ import type { InvalidEventReason } from "./event-contract.js";
  * src/modules/gift-cards/issued/issued-card.events.ts, schemaVersion 1). One
  * event per recipient (the giver or the receiver); sent at once, never
  * superseded.
+ *
+ * Two event types, one payload shape:
+ * - gift_card.sent (2026-12-02): the giver is optional (`sender` null, or
+ *   each field null). Releases before it skip the type, so they never mark
+ *   such an event invalid during a rolling deploy.
+ * - gift_card.issued: written by earlier releases, always with a complete
+ *   giver; still read so that events in the outbox at the deploy are sent.
  */
 export const ISSUED_GIFT_CARD_AGGREGATE = "gift_card";
+/** Earlier releases (giver required). */
 export const ISSUED_GIFT_CARD = "gift_card.issued";
+/** This release (giver optional). */
+export const SENT_GIFT_CARD = "gift_card.sent";
+export const GIFT_CARD_EMAIL_EVENT_TYPES: readonly string[] = [ISSUED_GIFT_CARD, SENT_GIFT_CARD];
 const SUPPORTED_SCHEMA_VERSION = 1;
 
 const localDate = z.iso.date();
 const person = z.object({ firstName: z.string().min(1), lastName: z.string().min(1), email: z.string().min(1) });
+const optionalText = z.string().min(1).nullable();
+/** The giver: null when nothing was given; any field may be missing. */
+const sender = z.object({ firstName: optionalText, lastName: optionalText, email: optionalText }).nullable();
 
 export const issuedGiftCardPayloadSchema = z.object({
   giftCardId: z.uuid(),
@@ -20,7 +34,7 @@ export const issuedGiftCardPayloadSchema = z.object({
   kind: z.enum(["service", "amount"]),
   service: z.object({ name: z.string().min(1), durationMinutes: z.int().positive() }).nullable(),
   amountCents: z.int().positive().nullable(),
-  sender: person,
+  sender,
   recipient: person,
   issuedOn: localDate,
   validUntil: localDate,
@@ -42,7 +56,7 @@ export const parseIssuedGiftCardEvent = (row: {
   if (row.aggregateType !== ISSUED_GIFT_CARD_AGGREGATE) {
     return { ok: false, reason: "unsupported_aggregate" };
   }
-  if (row.type !== ISSUED_GIFT_CARD) {
+  if (!GIFT_CARD_EMAIL_EVENT_TYPES.includes(row.type)) {
     return { ok: false, reason: "unsupported_event_type" };
   }
   if (row.schemaVersion !== SUPPORTED_SCHEMA_VERSION) {
@@ -55,10 +69,18 @@ export const parseIssuedGiftCardEvent = (row: {
   const payload = parsed.data;
   const consistent =
     payload.giftCardId === row.aggregateId &&
+    // An email to the giver needs the giver's address.
+    (payload.audience === "recipient" || (payload.sender?.email ?? null) !== null) &&
     (payload.kind === "service" ? payload.service !== null && payload.amountCents === null : payload.service === null && payload.amountCents !== null);
   return consistent ? { ok: true, payload } : { ok: false, reason: "inconsistent_payload" };
 };
 
-/** The address of this event's recipient. */
+/** The address of this event's recipient ("" for a giver without one; never parsed as consistent). */
 export const audienceEmail = (payload: IssuedGiftCardPayload): string =>
-  (payload.audience === "sender" ? payload.sender.email : payload.recipient.email).toLowerCase();
+  (payload.audience === "sender" ? (payload.sender?.email ?? "") : payload.recipient.email).toLowerCase();
+
+/** The giver's name as given (first, last or both), or null when none was given. */
+export const giverName = (payload: IssuedGiftCardPayload): string | null => {
+  const parts = [payload.sender?.firstName ?? null, payload.sender?.lastName ?? null].filter((part): part is string => part !== null);
+  return parts.length === 0 ? null : parts.join(" ");
+};

@@ -373,9 +373,10 @@ HTTP-запит ─> транзакція календаря: Booking + OutboxEv
 **Листи подарункової карти:**
 - **Згори** — темна смуга 28px (`#2e2720`).
 - **Тому, хто дарує:** тема «Votre carte cadeau pour {отримувач} est prête», заголовок «Votre carte est prête 🎁».
-- **Тому, хто отримує:** тема «{дарувальник} vous offre une carte cadeau», заголовок «Un cadeau pour vous 🎁».
+- **Тому, хто отримує:** тема «{дарувальник} vous offre une carte cadeau», заголовок «Un cadeau pour vous 🎁». Без імені дарувальника (2026-12-02) дарувальник не згадується: тема «Une carte cadeau pour vous», вступ «… un moment de détente vous est offert.», без рядка «offert par …».
+- **Події:** `gift_card.sent` (з 2026-12-02, дарувальник необов'язковий) і `gift_card.issued` (попередні версії); обробник читає обидва.
 - **Сама карта** — 480 px, рамка `#d7c5aa`, радіус 16:
-  - **верх:** фон `gift-card.jpg` (запасний колір `#1c1914`), «MASSAGE BY STEFANIA BEN», бейдж «N° {номер}», «Carte cadeau», «Un moment de détente offert par …»;
+  - **верх:** фон `gift-card.jpg` (запасний колір `#1c1914`), «MASSAGE BY STEFANIA BEN», бейдж «N° {номер}», «Carte cadeau», «Un moment de détente offert par …» (лише коли ім'я дарувальника вказане);
   - **деталі:** Bénéficiaire; для масажу — Massage / Durée; для суми — À utiliser pour / Valeur; дати видачі й чинності у форматі дд/мм/рррр;
   - **низ** `#f4efe8`: «SUR RENDEZ-VOUS» і контакти з іконками.
 
