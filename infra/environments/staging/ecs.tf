@@ -55,15 +55,24 @@ locals {
       { name = "ENABLE_BOOKING_NOTIFICATIONS", value = "true" },
       { name = "NOTIFICATIONS_ENVIRONMENT", value = "staging" },
       { name = "NOTIFICATION_STUDIO_EMAIL", value = coalesce(var.notification_studio_email, "-") },
+    ] : [],
+    # Either explicit test recipients, or (allow_any_recipient) any address.
+    var.enable_booking_notifications && !var.allow_any_recipient ? [
       { name = "NOTIFICATION_RECIPIENT_ALLOWLIST", value = join(",", var.notification_recipient_allowlist) },
+    ] : [],
+    var.enable_booking_notifications && var.allow_any_recipient ? [
+      { name = "NOTIFICATIONS_ALLOW_ANY_RECIPIENT", value = "true" },
     ] : [],
     local.api_email_enabled ? [
       { name = "EMAIL_FROM_NAME", value = var.email_from_name },
       { name = "EMAIL_FROM_EMAIL", value = coalesce(var.email_from_email, "-") },
     ] : [],
-    # Staging sends marketing emails to the approved test addresses only.
+    # Staging sends marketing emails to the approved test addresses only,
+    # unless allow_any_recipient (then to any confirmed subscriber).
     var.enable_marketing_subscription ? [
       { name = "ENABLE_MARKETING_SUBSCRIPTION", value = "true" },
+    ] : [],
+    var.enable_marketing_subscription && !var.allow_any_recipient ? [
       { name = "MARKETING_RECIPIENT_ALLOWLIST", value = join(",", var.notification_recipient_allowlist) },
     ] : [],
   )
@@ -179,14 +188,16 @@ resource "aws_ecs_task_definition" "api" {
   lifecycle {
     precondition {
       condition = !var.enable_booking_notifications || (
-        var.notification_studio_email != null && var.email_from_name != null && var.email_from_email != null &&
-        contains([for email in var.notification_recipient_allowlist : lower(email)], lower(coalesce(var.notification_studio_email, "-")))
+        var.notification_studio_email != null && var.email_from_name != null && var.email_from_email != null && (
+          var.allow_any_recipient ||
+          contains([for email in var.notification_recipient_allowlist : lower(email)], lower(coalesce(var.notification_studio_email, "-")))
+        )
       )
-      error_message = "With enable_booking_notifications, set notification_studio_email, email_from_name, email_from_email and a notification_recipient_allowlist that contains the studio mailbox."
+      error_message = "With enable_booking_notifications, set notification_studio_email, email_from_name, email_from_email and either allow_any_recipient or a notification_recipient_allowlist that contains the studio mailbox."
     }
     precondition {
-      condition     = !var.enable_marketing_subscription || (var.email_from_email != null && length(var.notification_recipient_allowlist) > 0)
-      error_message = "With enable_marketing_subscription, set email_from_email (a sender verified in Brevo) and a non-empty notification_recipient_allowlist: staging sends marketing emails to these test addresses only."
+      condition     = !var.enable_marketing_subscription || (var.email_from_email != null && (var.allow_any_recipient || length(var.notification_recipient_allowlist) > 0))
+      error_message = "With enable_marketing_subscription, set email_from_email (a sender verified in Brevo) and either allow_any_recipient or a non-empty notification_recipient_allowlist (the test addresses staging may email)."
     }
   }
 }

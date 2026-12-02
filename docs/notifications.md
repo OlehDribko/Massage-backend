@@ -205,7 +205,8 @@ HTTP-запит ─> транзакція календаря: Booking + OutboxEv
 |---|---|---|
 | `ENABLE_BOOKING_NOTIFICATIONS` | ні (`false`) | Керує **всіма** транзакційними листами модуля: про бронювання й (з PR #54) лист адміністратору про заявку на подарунковий сертифікат. Назву свідомо не змінено. Без `true` диспетчер не створюється: подій ніхто не обробляє (вони лишаються в outbox), API не звертається до Brevo, у переглядах бронювань і заявок `notification: null`. Не залежить від `ENABLE_MARKETING_SUBSCRIPTION` |
 | `NOTIFICATIONS_ENVIRONMENT` | так, при увімкненні | `production`, `staging` або `development` |
-| `NOTIFICATION_RECIPIENT_ALLOWLIST` | поза production — так | Список дозволених тестових адрес через кому. Без нього API на staging/development **не стартує**. У production заборонено. Інші одержувачі отримують видимий `skipped` (`recipient_not_allowed`), а не тиху підміну адреси |
+| `NOTIFICATION_RECIPIENT_ALLOWLIST` | поза production — так, або прапорець нижче | Список дозволених тестових адрес через кому. Без нього (і без прапорця нижче) API на staging/development **не стартує**. У production заборонено. Інші одержувачі отримують видимий `skipped` (`recipient_not_allowed`), а не тиху підміну адреси |
+| `NOTIFICATIONS_ALLOW_ANY_RECIPIENT` | ні | `true` — середовище поза production свідомо надсилає листи на будь-які адреси, без allowlist (рішення власниці 2026-12-02: сайт staging використовується як робочий). Разом з `NOTIFICATION_RECIPIENT_ALLOWLIST` — помилка конфігурації; у production заборонено. `NOTIFICATIONS_ENVIRONMENT` лишається `staging`. У стартовому лозі — `notificationsAllowAnyRecipient`. Terraform: `allow_any_recipient = true` — тоді задача не отримує ні `NOTIFICATION_RECIPIENT_ALLOWLIST`, ні `MARKETING_RECIPIENT_ALLOWLIST` |
 | `NOTIFICATION_STUDIO_EMAIL` | так | Адреса студії-одержувача |
 | `BREVO_API_KEY` (**секрет**), `EMAIL_FROM_NAME`, `EMAIL_FROM_EMAIL` | так | Ті самі імена, що й для маркетингу; прапорці незалежні |
 

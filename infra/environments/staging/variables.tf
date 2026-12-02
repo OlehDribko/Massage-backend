@@ -317,8 +317,14 @@ variable "notification_studio_email" {
   }
 }
 
+variable "allow_any_recipient" {
+  description = "true: staging emails any address (NOTIFICATIONS_ALLOW_ANY_RECIPIENT=true), with neither NOTIFICATION_RECIPIENT_ALLOWLIST nor MARKETING_RECIPIENT_ALLOWLIST; notification_recipient_allowlist is then not used. Owner's decision 2026-12-02: the staging site is used as the working one. Needs an API image that knows the flag."
+  type        = bool
+  default     = false
+}
+
 variable "notification_recipient_allowlist" {
-  description = "The only recipients staging may email: approved test mailboxes, used as NOTIFICATION_RECIPIENT_ALLOWLIST and MARKETING_RECIPIENT_ALLOWLIST. Kept out of Git (terraform.tfvars). Required when notifications or marketing are on."
+  description = "The only recipients staging may email: approved test mailboxes, used as NOTIFICATION_RECIPIENT_ALLOWLIST and MARKETING_RECIPIENT_ALLOWLIST. Kept out of Git (terraform.tfvars). Required when notifications or marketing are on, unless allow_any_recipient."
   type        = list(string)
   default     = []
 

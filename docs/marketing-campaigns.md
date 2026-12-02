@@ -84,7 +84,7 @@
 - без `STUDIO_PHONE`, `STUDIO_EMAIL`, `STUDIO_ADDRESS` чи `PUBLIC_API_URL` тестовий лист і запуск повертають `409 CAMPAIGN_SENDER_DETAILS_MISSING` (з `missingSettings`), а обробник черги кампаній не створюється;
 - без `ENABLE_BOOKING_NOTIFICATIONS=true` (обробника немає) запуск повертає `409 CAMPAIGN_SENDING_UNAVAILABLE`.
 
-Відправник і ключ Brevo — ті самі, що для маркетингу. Поза production діє `MARKETING_RECIPIENT_ALLOWLIST`: адресам поза списком лист не надсилається (`skipped`), а тестовий лист — лише на дозволену адресу адміна.
+Відправник і ключ Brevo — ті самі, що для маркетингу. Поза production діє `MARKETING_RECIPIENT_ALLOWLIST`, якщо його задано: адресам поза списком лист не надсилається (`skipped`), а тестовий лист — лише на дозволену адресу адміна. Staging з `allow_any_recipient` (2026-12-02) його не задає — розсилка йде всім підтвердженим підписникам.
 
 **На staging ці змінні не задано** (Terraform не змінювався): кампанії там не надсилаються, доки їх не додадуть окремим погодженим PR.
 

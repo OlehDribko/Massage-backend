@@ -65,6 +65,25 @@ describe("notifications configuration", () => {
     expect(loadNotificationConfig({ ...ENABLED, NOTIFICATIONS_ENVIRONMENT: undefined })).toMatchObject({ ok: false });
   });
 
+  it("NOTIFICATIONS_ALLOW_ANY_RECIPIENT=true: outside production without an allowlist (any address); never with one, never in production", () => {
+    const any = loadNotificationConfig({ ...ENABLED, NOTIFICATIONS_ENVIRONMENT: "staging", NOTIFICATIONS_ALLOW_ANY_RECIPIENT: "true" });
+    expect(any).toMatchObject({ ok: true, config: { enabled: true, environment: "staging", recipientAllowlist: null, allowAnyRecipient: true } });
+    const both = loadNotificationConfig({
+      ...ENABLED,
+      NOTIFICATIONS_ENVIRONMENT: "staging",
+      NOTIFICATIONS_ALLOW_ANY_RECIPIENT: "true",
+      NOTIFICATION_RECIPIENT_ALLOWLIST: "a@example.invalid",
+    });
+    expect(both.ok ? "" : both.errors.join()).toContain("not both");
+    const production = loadNotificationConfig({ ...ENABLED, NOTIFICATIONS_ALLOW_ANY_RECIPIENT: "true" });
+    expect(production.ok ? "" : production.errors.join()).toContain("NOTIFICATIONS_ALLOW_ANY_RECIPIENT: must not be set in production");
+    // Explicit only: false, or anything but true/false, does not open it.
+    expect(loadNotificationConfig({ ...ENABLED, NOTIFICATIONS_ENVIRONMENT: "staging", NOTIFICATIONS_ALLOW_ANY_RECIPIENT: "false" })).toMatchObject({ ok: false });
+    expect(loadNotificationConfig({ ...ENABLED, NOTIFICATIONS_ENVIRONMENT: "staging", NOTIFICATIONS_ALLOW_ANY_RECIPIENT: "yes" })).toMatchObject({ ok: false });
+    // Production keeps its rules: no allowlist, no flag.
+    expect(loadNotificationConfig(ENABLED)).toMatchObject({ ok: true, config: { recipientAllowlist: null, allowAnyRecipient: false } });
+  });
+
   it("is part of the API configuration: off by default, invalid settings stop the start-up", () => {
     const base = { NODE_ENV: "test", DATABASE_URL: "postgresql://app@127.0.0.1:5432/booking", DATABASE_SSL_MODE: "disable" };
     const off = loadConfig(base);

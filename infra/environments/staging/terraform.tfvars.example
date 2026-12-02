@@ -18,6 +18,9 @@ booking_image_commit_sha = "<40-character commit SHA>"
 # enable_booking_notifications     = true
 # notification_studio_email        = "studio-test@example.invalid"
 # notification_recipient_allowlist = ["studio-test@example.invalid", "client-test@example.invalid"]
+# Or, instead of the allowlist, any address (staging used as the working
+# site); needs an API image that knows NOTIFICATIONS_ALLOW_ANY_RECIPIENT:
+# allow_any_recipient              = true
 # email_from_name                  = "<sender name>"
 # email_from_email                 = "<verified sender address>"
 

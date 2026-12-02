@@ -124,3 +124,56 @@ run "both_on" {
     error_message = "both on: IAM on the Brevo key once"
   }
 }
+
+# allow_any_recipient (owner's decision 2026-12-02): neither allowlist is
+# passed, the explicit flag is; the allowlist variable is not needed.
+run "any_recipient_both_on" {
+  command = plan
+  variables {
+    enable_booking_notifications     = true
+    enable_marketing_subscription    = true
+    allow_any_recipient              = true
+    notification_recipient_allowlist = []
+  }
+  assert {
+    condition     = length([for e in jsondecode(aws_ecs_task_definition.api.container_definitions)[0].environment : e if contains(["NOTIFICATION_RECIPIENT_ALLOWLIST", "MARKETING_RECIPIENT_ALLOWLIST"], e.name)]) == 0
+    error_message = "any recipient: no allowlist is passed"
+  }
+  assert {
+    condition     = join(",", [for e in jsondecode(aws_ecs_task_definition.api.container_definitions)[0].environment : e.value if e.name == "NOTIFICATIONS_ALLOW_ANY_RECIPIENT"]) == "true"
+    error_message = "any recipient: the explicit flag is passed"
+  }
+  assert {
+    condition     = join(",", [for e in jsondecode(aws_ecs_task_definition.api.container_definitions)[0].environment : e.value if e.name == "NOTIFICATIONS_ENVIRONMENT"]) == "staging"
+    error_message = "any recipient: still staging, not production"
+  }
+  assert {
+    condition     = join(",", [for e in jsondecode(aws_ecs_task_definition.api.container_definitions)[0].environment : e.value if e.name == "ENABLE_MARKETING_SUBSCRIPTION"]) == "true"
+    error_message = "any recipient: marketing stays on"
+  }
+}
+
+run "any_recipient_ignores_a_set_allowlist" {
+  command = plan
+  variables {
+    enable_booking_notifications  = true
+    enable_marketing_subscription = true
+    allow_any_recipient           = true
+  }
+  assert {
+    condition     = length([for e in jsondecode(aws_ecs_task_definition.api.container_definitions)[0].environment : e if contains(["NOTIFICATION_RECIPIENT_ALLOWLIST", "MARKETING_RECIPIENT_ALLOWLIST"], e.name)]) == 0
+    error_message = "any recipient: a set allowlist is not passed (the API refuses both)"
+  }
+}
+
+run "allowlist_by_default" {
+  command = plan
+  variables {
+    enable_booking_notifications  = true
+    enable_marketing_subscription = true
+  }
+  assert {
+    condition     = length([for e in jsondecode(aws_ecs_task_definition.api.container_definitions)[0].environment : e if e.name == "NOTIFICATIONS_ALLOW_ANY_RECIPIENT"]) == 0 && length([for e in jsondecode(aws_ecs_task_definition.api.container_definitions)[0].environment : e if contains(["NOTIFICATION_RECIPIENT_ALLOWLIST", "MARKETING_RECIPIENT_ALLOWLIST"], e.name)]) == 2
+    error_message = "default: both allowlists, no flag"
+  }
+}
