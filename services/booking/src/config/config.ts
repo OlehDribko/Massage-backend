@@ -154,15 +154,20 @@ const campaignEnvSchema = z.object({
       .pipe(z.number().int().min(1, "must be at least 1").max(MAX_CAMPAIGN_DAILY_LIMIT, `must be at most ${String(MAX_CAMPAIGN_DAILY_LIMIT)}`))
       .optional(),
   ),
-  MARKETING_SENDER_ADDRESS: optionalNonEmpty.pipe(z.string().max(300, "must be at most 300 characters").optional()),
-  MARKETING_SENDER_CONTACT: optionalNonEmpty.pipe(z.string().max(200, "must be at most 200 characters").optional()),
   PUBLIC_API_URL: optionalNonEmpty.pipe(
     z
       .string()
       .refine((value) => URL.canParse(value) && new URL(value).protocol === "https:" && new URL(value).pathname === "/", "must be an https:// origin")
       .optional(),
   ),
-  MARKETING_BOOKING_URL: optionalNonEmpty.pipe(httpUrlSchema.optional()),
+});
+
+const brandEnvSchema = z.object({
+  STUDIO_PHONE: optionalNonEmpty.pipe(z.string().max(40, "must be at most 40 characters").optional()),
+  STUDIO_EMAIL: optionalNonEmpty.pipe(z.email("must be a valid email address").optional()),
+  STUDIO_ADDRESS: optionalNonEmpty.pipe(z.string().max(200, "must be at most 200 characters").optional()),
+  STUDIO_HOURS: optionalNonEmpty.pipe(z.string().max(80, "must be at most 80 characters").optional()),
+  EMAIL_ASSETS_URL: optionalNonEmpty.pipe(httpUrlSchema.optional()),
 });
 
 // Only the fields the Admin SDK needs; other keys of the JSON key file are ignored.
@@ -182,17 +187,35 @@ const serviceAccountSchema = z.object({
 export type CampaignConfig = {
   /** MARKETING_CAMPAIGN_DAILY_LIMIT: campaign emails per Paris day, all campaigns together (default 150). */
   dailyLimit: number;
-  /** MARKETING_SENDER_ADDRESS: postal address of the studio in the signature; required to send. */
-  postalAddress: string | null;
-  /** MARKETING_SENDER_CONTACT: contact line of the signature (phone, email); required to send. */
-  contact: string | null;
   /**
    * PUBLIC_API_URL: public https origin of this API, for the one-click
    * unsubscribe URL of List-Unsubscribe (RFC 8058); required to send.
    */
   publicApiUrl: string | null;
-  /** MARKETING_BOOKING_URL: target of the "Réserver" button; default FRONTEND_URL. */
-  bookingUrl: string;
+};
+
+/**
+ * The studio as client emails show it (footer, gift card): from the
+ * environment, never in the code. Missing values are left out of the email.
+ */
+export type StudioDetails = {
+  /** STUDIO_PHONE, e.g. "06 12 34 56 78". */
+  phone: string | null;
+  /** STUDIO_EMAIL: the contact address shown (not the sender). */
+  email: string | null;
+  /** STUDIO_ADDRESS: postal address. */
+  address: string | null;
+  /** STUDIO_HOURS: opening hours, e.g. "Mar – Dim, 10h – 19h"; not shown when not set. */
+  hours: string | null;
+};
+
+/** Branded client emails (docs/notifications.md, "Розкладка листів для клієнтів"). */
+export type EmailBrandConfig = {
+  /** FRONTEND_URL: base of the buttons (/reserver). null: not set. */
+  frontendUrl: string | null;
+  /** EMAIL_ASSETS_URL, default FRONTEND_URL + "/email": the email images (header.jpg …). */
+  assetsUrl: string | null;
+  studio: StudioDetails;
 };
 
 export type MarketingConfig = {
@@ -243,6 +266,7 @@ export type AppConfig = {
   apiDocs: boolean;
   /** Booking emails (src/notifications), sent from this process when enabled. */
   notifications: NotificationConfig;
+  emailBrand: EmailBrandConfig;
 };
 
 export type ConfigResult =
@@ -316,6 +340,18 @@ export const loadConfig = (env: EnvSource): ConfigResult => {
     return { ok: false, errors: notifications.errors };
   }
 
+  const brand = brandEnvSchema.safeParse({
+    STUDIO_PHONE: env.STUDIO_PHONE,
+    STUDIO_EMAIL: trimmed(env.STUDIO_EMAIL),
+    STUDIO_ADDRESS: env.STUDIO_ADDRESS,
+    STUDIO_HOURS: env.STUDIO_HOURS,
+    EMAIL_ASSETS_URL: env.EMAIL_ASSETS_URL,
+  });
+  if (!brand.success) {
+    return { ok: false, errors: formatIssues(brand.error.issues) };
+  }
+  const frontendUrl = base.data.FRONTEND_URL?.replace(/\/+$/, "") ?? null;
+
   return {
     ok: true,
     config: {
@@ -336,6 +372,16 @@ export const loadConfig = (env: EnvSource): ConfigResult => {
       marketing: marketing.value,
       apiDocs: base.data.ENABLE_API_DOCS,
       notifications: notifications.config,
+      emailBrand: {
+        frontendUrl,
+        assetsUrl: brand.data.EMAIL_ASSETS_URL?.replace(/\/+$/, "") ?? (frontendUrl === null ? null : `${frontendUrl}/email`),
+        studio: {
+          phone: brand.data.STUDIO_PHONE ?? null,
+          email: brand.data.STUDIO_EMAIL?.toLowerCase() ?? null,
+          address: brand.data.STUDIO_ADDRESS ?? null,
+          hours: brand.data.STUDIO_HOURS ?? null,
+        },
+      },
     },
   };
 };
@@ -489,10 +535,7 @@ const loadMarketingConfig = (
   }
   const campaigns = campaignEnvSchema.safeParse({
     MARKETING_CAMPAIGN_DAILY_LIMIT: env.MARKETING_CAMPAIGN_DAILY_LIMIT,
-    MARKETING_SENDER_ADDRESS: env.MARKETING_SENDER_ADDRESS,
-    MARKETING_SENDER_CONTACT: env.MARKETING_SENDER_CONTACT,
     PUBLIC_API_URL: env.PUBLIC_API_URL,
-    MARKETING_BOOKING_URL: env.MARKETING_BOOKING_URL,
   });
   if (!campaigns.success) {
     return { ok: false, errors: formatIssues(campaigns.error.issues) };
@@ -509,10 +552,7 @@ const loadMarketingConfig = (
       recipientAllowlist: allowlist.value,
       campaigns: {
         dailyLimit: campaigns.data.MARKETING_CAMPAIGN_DAILY_LIMIT ?? DEFAULT_CAMPAIGN_DAILY_LIMIT,
-        postalAddress: campaigns.data.MARKETING_SENDER_ADDRESS ?? null,
-        contact: campaigns.data.MARKETING_SENDER_CONTACT ?? null,
         publicApiUrl: campaigns.data.PUBLIC_API_URL === undefined ? null : new URL(campaigns.data.PUBLIC_API_URL).origin,
-        bookingUrl: campaigns.data.MARKETING_BOOKING_URL ?? parsed.data.FRONTEND_URL,
       },
     },
   };

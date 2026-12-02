@@ -4,6 +4,9 @@ import type { WorkerTuning } from "./config.js";
 import { bookingPayloadSchema, HANDLED_EVENT_TYPES, parseBookingEvent, type BookingEvent } from "./event-contract.js";
 import { GIFT_CARD_AGGREGATE, parseGiftCardEvent } from "./gift-card-contract.js";
 import { renderGiftCardRequestEmail } from "./gift-card-template.js";
+import { ISSUED_GIFT_CARD_AGGREGATE, parseIssuedGiftCardEvent } from "./gift-card-issued-contract.js";
+import { renderIssuedGiftCardEmail } from "./gift-card-issued-template.js";
+import type { Brand } from "../shared/email/brand-layout.js";
 import type { EmailProvider, SendOutcome } from "./provider.js";
 import { retryAfterTooLong, retryDelayMs } from "./retry.js";
 import {
@@ -28,6 +31,8 @@ export type WorkerDeps = {
   senderName: string;
   /** null = no filter (production only). */
   recipientAllowlist: ReadonlySet<string> | null;
+  /** Layout of client emails (gift cards): images, buttons, studio footer; null: FRONTEND_URL not set. */
+  brand?: Brand | null;
   tuning: WorkerTuning;
   /** Event types this process takes; default: all this release handles (event-contract.ts). */
   handledEventTypes?: readonly string[];
@@ -194,7 +199,48 @@ export const createWorker = (deps: WorkerDeps): Worker => {
     await recordOutcome(delivery, outcome, undefined);
   };
 
+  /**
+   * An issued gift card to the giver or the receiver: due at once, never
+   * superseded; the same allowlist and provider handling as bookings.
+   */
+  const processIssuedGiftCard = async (delivery: ClaimedDelivery): Promise<void> => {
+    const parsed = parseIssuedGiftCardEvent(delivery);
+    if (!parsed.ok) {
+      await record(delivery, { status: "failed", resultCode: parsed.reason, lastErrorCode: null });
+      return;
+    }
+    const recipient = delivery.recipientEmail;
+    if (recipient === null) {
+      await record(delivery, { status: "failed", resultCode: "recipient_missing", lastErrorCode: null });
+      return;
+    }
+    if (deps.recipientAllowlist !== null && !deps.recipientAllowlist.has(recipient)) {
+      await record(delivery, { status: "skipped", resultCode: "recipient_not_allowed" });
+      return;
+    }
+    const brand = deps.brand ?? null;
+    if (brand === null) {
+      // Without FRONTEND_URL the card has no images and no booking link.
+      await record(delivery, { status: "failed", resultCode: "email_layout_not_configured", lastErrorCode: null });
+      return;
+    }
+    const email = renderIssuedGiftCardEmail(parsed.payload, brand);
+    const outcome = await deps.provider.send({
+      to: recipient,
+      subject: email.subject,
+      html: email.html,
+      text: email.text,
+      idempotencyKey: delivery.id,
+      tags: [delivery.eventType, parsed.payload.audience],
+    });
+    await recordOutcome(delivery, outcome, undefined);
+  };
+
   const process = async (delivery: ClaimedDelivery): Promise<void> => {
+    if (delivery.aggregateType === ISSUED_GIFT_CARD_AGGREGATE) {
+      await processIssuedGiftCard(delivery);
+      return;
+    }
     if (delivery.aggregateType === GIFT_CARD_AGGREGATE) {
       await processGiftCard(delivery);
       return;

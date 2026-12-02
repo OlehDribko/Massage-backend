@@ -1,0 +1,63 @@
+import { z } from "zod";
+import { localDateSchema, type LocalDate } from "../../schedule/zoned-time.js";
+
+/** Serial as typed by the admin: trimmed, 1–40 letters, digits, "-", "/" or spaces. */
+export const serialNumberSchema = z
+  .string()
+  .trim()
+  .min(1, { error: "must not be empty" })
+  .max(40, { error: "at most 40 characters" })
+  .regex(/^[\p{L}\p{N}/ -]+$/u, { error: "only letters, digits, -, / and spaces" });
+
+const nameSchema = z
+  .string()
+  .trim()
+  .min(1, { error: "must not be empty" })
+  .max(80, { error: "at most 80 characters" })
+  .refine((value) => !/[\r\n]/.test(value), { error: "must be a single line" });
+
+const emailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email({ error: "must be an email address" }));
+
+const personSchema = z.strictObject({ firstName: nameSchema, lastName: nameSchema, email: emailSchema });
+
+const common = {
+  serialNumber: serialNumberSchema,
+  sender: personSchema,
+  recipient: personSchema,
+  /** Local date (Europe/Paris); default today. */
+  issuedOn: localDateSchema.optional(),
+  /** Default issuedOn + 6 calendar months (the last day of the month when that day does not exist). */
+  validUntil: localDateSchema.optional(),
+  giftCardRequestId: z.uuid({ error: "must be a gift card request id" }).optional(),
+};
+
+/** POST /api/admin/gift-cards. */
+export const issueGiftCardSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("service"), serviceId: z.uuid({ error: "must be a service id" }), ...common }),
+  z.strictObject({
+    kind: z.literal("amount"),
+    amountCents: z.int({ error: "must be a whole number of cents" }).min(1, { error: "must be more than 0" }).max(10_000_000, { error: "is too large" }),
+    ...common,
+  }),
+]);
+
+export type IssueGiftCardRequest = z.output<typeof issueGiftCardSchema>;
+
+/** POST /api/admin/gift-cards/:id/resend. */
+export const resendGiftCardSchema = z.strictObject({ to: z.enum(["sender", "recipient", "both"]) });
+export type ResendGiftCardRequest = z.output<typeof resendGiftCardSchema>;
+
+export const giftCardIdSchema = z.uuid();
+
+/** Default validity: the same day 6 calendar months later, or the last day of that month ("2026-08-31" → "2027-02-28"). */
+export const addMonthsClamped = (date: LocalDate, months: number): LocalDate => {
+  const [y = 0, m = 1, d = 1] = date.split("-").map(Number);
+  const index = (y * 12 + (m - 1)) + months;
+  const year = Math.floor(index / 12);
+  const month = index - year * 12 + 1;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const day = Math.min(d, lastDay);
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+};
+
+export const DEFAULT_VALIDITY_MONTHS = 6;

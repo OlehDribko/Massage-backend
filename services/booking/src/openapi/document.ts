@@ -17,6 +17,7 @@ import {
 import { DEFAULT_BOOKING_RULES } from "../modules/schedule/booking-rules.js";
 import { createSalesSchema, MAX_SALE_ITEMS, updateSaleSchema } from "../modules/catalog/service-sale.schema.js";
 import { createCampaignSchema, updateCampaignSchema } from "../modules/marketing/campaigns/campaign.schema.js";
+import { issueGiftCardSchema, resendGiftCardSchema } from "../modules/gift-cards/issued/issued-card.schema.js";
 import { DEFAULT_CAMPAIGN_DAILY_LIMIT } from "../config/config.js";
 import { BLOCK_NOTE_MAX_LENGTH, BLOCK_TITLE_MAX_LENGTH, createBlockSchema, updateBlockSchema } from "../modules/schedule/schedule-block.schema.js";
 import { BLOCK_HORIZON_DAYS } from "../modules/schedule/schedule-block.service.js";
@@ -38,6 +39,10 @@ import {
   campaignPreviewSchema,
   campaignResultSchema,
   campaignSchema,
+  giftCardListSchema,
+  giftCardResendResultSchema,
+  giftCardResultSchema,
+  giftCardSchema,
   clientBookingSchema,
   clientGiftCardRequestSchema,
   clientNotificationSchema,
@@ -165,6 +170,10 @@ const COMPONENT_SCHEMAS = {
   CampaignList: campaignListSchema,
   CampaignResult: campaignResultSchema,
   CampaignPreview: campaignPreviewSchema,
+  GiftCard: giftCardSchema,
+  GiftCardResult: giftCardResultSchema,
+  GiftCardResendResult: giftCardResendResultSchema,
+  GiftCardList: giftCardListSchema,
   Schedule: scheduleViewSchema,
   ScheduleException: scheduleExceptionViewSchema,
   ScheduleDay: scheduleDayViewSchema,
@@ -366,6 +375,36 @@ const SENDING_CAMPAIGN_EXAMPLE = {
   launchedByProfileId: "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
   launchedAt: "2027-03-01T08:00:00.000Z",
 };
+const ISSUED_CARD_ID = "8d9e0f1a-2b3c-4d4e-9f5a-6b7c8d9e0f1a";
+const giftCardIdParam = pathParam("giftCardId", "Gift card id", { type: "string", format: "uuid" }, ISSUED_CARD_ID);
+const ISSUED_CARD_EXAMPLE = {
+  id: ISSUED_CARD_ID,
+  serialNumber: "CC-2026-0004",
+  kind: "service",
+  service: { id: SERVICE_ID, name: "Massage example", durationMinutes: 60 },
+  amountCents: null,
+  sender: { firstName: "Marie", lastName: "Dupont", email: "marie@example.invalid" },
+  recipient: { firstName: "Paul", lastName: "Martin", email: "paul@example.invalid" },
+  issuedOn: "2026-12-02",
+  validUntil: "2027-06-02",
+  giftCardRequestId: null,
+  createdByProfileId: "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+  createdAt: "2026-12-02T09:00:00.000Z",
+  personalDataErasedAt: null,
+  emails: {
+    sender: { status: "sent", reason: null, requestedAt: "2026-12-02T09:00:00.000Z" },
+    recipient: { status: "pending", reason: null, requestedAt: "2026-12-02T09:00:00.000Z" },
+  },
+};
+const giftCardNotFoundError = { message: "Gift card not found", code: "GIFT_CARD_NOT_FOUND" };
+const idempotencyHeader = (what: string) => ({
+  name: "Idempotency-Key",
+  in: "header",
+  required: true,
+  description: `8–128 characters [A-Za-z0-9_-]; one per ${what}. Repeat it to retry safely.`,
+  schema: { type: "string", pattern: "^[A-Za-z0-9_-]{8,128}$" },
+  example: "7e8f9a0b-1c2d-4e3f-8a4b-5c6d7e8f9a0b",
+});
 const campaignNotFoundError = { message: "Campaign not found", code: "CAMPAIGN_NOT_FOUND" };
 const notDraftError = { message: "Only a draft campaign can be changed or launched", code: "CAMPAIGN_NOT_DRAFT", campaignStatus: "sending" };
 const BOOKING_EXAMPLE = {
@@ -1299,6 +1338,83 @@ const paths = (): OpenApiDocument["paths"] => ({
       ),
     }),
   },
+  "/api/admin/gift-cards": {
+    post: op({
+      operationId: "issueGiftCard",
+      tags: ["Admin: gift cards"],
+      summary: "Issue a gift card and email it",
+      description: "A card sold outside the site (no payment, no code here). `kind: \"service\"` with `serviceId` (a bookable service = massage + duration; its name and duration are kept on the card; unknown or archived: `404 SERVICE_NOT_FOUND`) or `kind: \"amount\"` with `amountCents` (> 0, whole cents). `serialNumber`: 1–40 letters, digits, `-`, `/` or spaces, trimmed, unique regardless of case (`409 GIFT_CARD_SERIAL_TAKEN`). `sender` and `recipient`: first and last name (1–80), email. `issuedOn` (Paris date, default today); `validUntil` (default `issuedOn` + 6 calendar months, the last day of the month when that day does not exist; not before `issuedOn`). Optional `giftCardRequestId` (an existing request). Retention: 12 months after `validUntil` the names and emails are erased (`sender` and `recipient` become `null`, `personalDataErasedAt` is set); number, kind, service or amount, dates and author stay. The emails (giver and receiver; only the receiver's when both addresses are the same) are queued in the outbox in the same transaction and sent by the notifications worker; in a test environment only to approved test addresses. Requires `Idempotency-Key`: a repeat returns the card (`200`, `Idempotent-Replayed: true`) and queues nothing; the same key with another body is `422 IDEMPOTENCY_KEY_REUSED`. Verified administrator only.",
+      security: PROTECTED,
+      parameters: [idempotencyHeader("card to issue")],
+      requestBody: {
+        required: true,
+        content: json(input(issueGiftCardSchema), {
+          kind: "service",
+          serviceId: SERVICE_ID,
+          serialNumber: "CC-2026-0004",
+          sender: { firstName: "Marie", lastName: "Dupont", email: "marie@example.invalid" },
+          recipient: { firstName: "Paul", lastName: "Martin", email: "paul@example.invalid" },
+        }),
+      },
+      responses: withAuth(
+        {
+          "201": ok("Issued; emails queued", ref("GiftCardResult"), { giftCard: { ...ISSUED_CARD_EXAMPLE, emails: { sender: { status: "pending", reason: null, requestedAt: "2026-12-02T09:00:00.000Z" }, recipient: { status: "pending", reason: null, requestedAt: "2026-12-02T09:00:00.000Z" } } } }),
+          "200": ok("Repeat of an earlier request with the same key", ref("GiftCardResult"), { giftCard: ISSUED_CARD_EXAMPLE }, {
+            "Idempotent-Replayed": { description: "true", schema: { type: "string", const: "true" } },
+          }),
+          "400": errors("Invalid body or key", [validation("serialNumber"), { message: "Idempotency-Key header is required", code: "IDEMPOTENCY_KEY_REQUIRED" }, INVALID_JSON]),
+          "404": errors("Unknown or archived service", [{ message: "Service not found", code: "SERVICE_NOT_FOUND" }]),
+          "409": errors("Number already used", [{ message: "This gift card number is already used", code: "GIFT_CARD_SERIAL_TAKEN" }]),
+          "422": errors("Key reused for another request", [{ message: "This Idempotency-Key was already used for a different request", code: "IDEMPOTENCY_KEY_REUSED" }]),
+        },
+        adminOnly(),
+      ),
+    }),
+    get: op({
+      operationId: "listGiftCards",
+      tags: ["Admin: gift cards"],
+      summary: "Issued gift cards, newest first",
+      description: "Paginated like gift card requests (`page` from 1, `pageSize` 1–100, default 20). Each card with the state of its latest email per recipient. Verified administrator only.",
+      security: PROTECTED,
+      parameters: [queryParam("page", "Page, from 1 (default 1)", false, "1"), queryParam("pageSize", "1–100 (default 20)", false, "20")],
+      responses: withAuth(
+        { "200": ok("Cards", ref("GiftCardList"), { page: 1, pageSize: 20, total: 1, giftCards: [ISSUED_CARD_EXAMPLE] }), "400": errors("Invalid page", [validation("pageSize")]) },
+        adminOnly(),
+      ),
+    }),
+  },
+  "/api/admin/gift-cards/{giftCardId}": {
+    get: op({
+      operationId: "getGiftCard",
+      tags: ["Admin: gift cards"],
+      summary: "One issued gift card",
+      description: "Verified administrator only.",
+      security: PROTECTED,
+      parameters: [giftCardIdParam],
+      responses: withAuth({ "200": ok("The card", ref("GiftCardResult"), { giftCard: ISSUED_CARD_EXAMPLE }), "404": errors("No such card", [giftCardNotFoundError]) }, adminOnly()),
+    }),
+  },
+  "/api/admin/gift-cards/{giftCardId}/resend": {
+    post: op({
+      operationId: "resendGiftCard",
+      tags: ["Admin: gift cards"],
+      summary: "Email the card again",
+      description: "`to`: `sender`, `recipient` or `both`. When both addresses are the same only the receiver's email is sent. A card whose names and emails were erased (retention) cannot be emailed: `409 GIFT_CARD_DATA_ERASED`. Queued in the outbox like at issue. Requires `Idempotency-Key`: a repeat queues nothing (`changed: false`, `Idempotent-Replayed: true`). Verified administrator only.",
+      security: PROTECTED,
+      parameters: [giftCardIdParam, idempotencyHeader("resend")],
+      requestBody: { required: true, content: json(input(resendGiftCardSchema), { to: "recipient" }) },
+      responses: withAuth(
+        {
+          "200": ok("Queued (or a repeat)", ref("GiftCardResendResult"), { giftCard: ISSUED_CARD_EXAMPLE, changed: true }),
+          "400": errors("Invalid body or key", [validation("to"), INVALID_JSON]),
+          "404": errors("No such card", [giftCardNotFoundError]),
+          "409": errors("Personal data erased", [{ message: "The names and emails of this card were erased (retention period): it cannot be emailed", code: "GIFT_CARD_DATA_ERASED" }]),
+          "422": errors("Key reused for another request", [{ message: "This Idempotency-Key was already used for a different request", code: "IDEMPOTENCY_KEY_REUSED" }]),
+        },
+        adminOnly(),
+      ),
+    }),
+  },
   "/api/admin/marketing-campaigns": {
     get: op({
       operationId: "listCampaigns",
@@ -1358,7 +1474,7 @@ const paths = (): OpenApiDocument["paths"] => ({
       operationId: "previewCampaign",
       tags: ["Admin: offers emails"],
       summary: "The email as subscribers would get it now",
-      description: "Rendered HTML and text, the List-Unsubscribe headers and the offers shown (the linked sales that have not ended). The unsubscribe link is a placeholder that changes nothing; missing sender settings show as `[MARKETING_SENDER_ADDRESS]` etc. Verified administrator only.",
+      description: "Rendered HTML and text, the List-Unsubscribe headers and the offers shown (the linked sales that have not ended). The unsubscribe link is a placeholder that changes nothing; missing studio settings show as `[STUDIO_ADDRESS]` etc. Verified administrator only.",
       security: PROTECTED,
       parameters: [campaignIdParam],
       responses: withAuth(
@@ -1381,7 +1497,7 @@ const paths = (): OpenApiDocument["paths"] => ({
       operationId: "sendCampaignTest",
       tags: ["Admin: offers emails"],
       summary: "Send a test email to the admin's own address",
-      description: "The email as it is now, subject prefixed `[Test]`, to the calling admin's email only, right away (outside the queue and the daily limit); its unsubscribe link changes nothing. Any status. In a test environment only to approved test addresses (`403 TEST_RECIPIENT_NOT_ALLOWED`). Needs the sender settings (`409 CAMPAIGN_SENDER_DETAILS_MISSING` with `missingSettings`). `502 CAMPAIGN_TEST_NOT_SENT` when the provider did not accept it. Verified administrator only.",
+      description: "The email as it is now, subject prefixed `[Test]`, to the calling admin's email only, right away (outside the queue and the daily limit); its unsubscribe link changes nothing. Any status. In a test environment only to approved test addresses (`403 TEST_RECIPIENT_NOT_ALLOWED`). Needs the studio settings STUDIO_PHONE, STUDIO_EMAIL, STUDIO_ADDRESS and PUBLIC_API_URL (`409 CAMPAIGN_SENDER_DETAILS_MISSING` with `missingSettings`). `502 CAMPAIGN_TEST_NOT_SENT` when the provider did not accept it. Verified administrator only.",
       security: PROTECTED,
       parameters: [campaignIdParam],
       responses: withAuth(
@@ -1411,7 +1527,7 @@ const paths = (): OpenApiDocument["paths"] => ({
           "409": errors("Not launchable", [
             notDraftError,
             { message: "The campaign has no running or upcoming offer", code: "CAMPAIGN_NO_OFFERS" },
-            { message: "Campaign emails are not configured on this server", code: "CAMPAIGN_SENDER_DETAILS_MISSING", missingSettings: ["MARKETING_SENDER_ADDRESS"] },
+            { message: "Campaign emails are not configured on this server", code: "CAMPAIGN_SENDER_DETAILS_MISSING", missingSettings: ["STUDIO_ADDRESS"] },
             { message: "Campaign emails cannot be sent from this server (booking notifications are off)", code: "CAMPAIGN_SENDING_UNAVAILABLE" },
           ]),
         },
@@ -1818,6 +1934,7 @@ export const buildOpenApiDocument = (): OpenApiDocument => ({
     { name: "Gift card requests", description: "A client asks the studio for a gift card, handled by hand (Firebase ID token)" },
     { name: "Admin: gift card requests", description: "Gift card requests and their status (verified administrator)" },
     { name: "Admin: seasonal sales", description: "Services with their regular prices and seasonal sales (verified administrator)" },
+    { name: "Admin: gift cards", description: "Gift cards sold outside the site, emailed to the giver and the receiver (verified administrator)" },
     { name: "Admin: offers emails", description: "Seasonal offers emails to confirmed subscribers (verified administrator; marketing enabled)" },
   ],
   paths: paths(),

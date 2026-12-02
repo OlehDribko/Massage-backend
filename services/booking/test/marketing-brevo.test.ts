@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { TEST_BRAND } from "./helpers/brand.js";
 import { z } from "zod";
 import { idempotencyKeyFor } from "../src/integrations/brevo/idempotency.js";
 import { MARKETING_BREVO_TIMEOUT_MS, createBrevoMarketingMailer } from "../src/modules/email/service/email.service.js";
@@ -15,6 +16,7 @@ const mailerWith = (respond: () => Response) => {
     brevoApiKey: "xkeysib-test",
     fromName: "Studio",
     fromEmail: "noreply@example.invalid",
+    brand: TEST_BRAND,
     fetchImpl: (_input, init) => {
       bodies.push(typeof init?.body === "string" ? JSON.parse(init.body) : null);
       return Promise.resolve(respond());

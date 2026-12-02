@@ -1,41 +1,51 @@
-import { renderEmailLayout, type RenderedEmail } from "../../../shared/email/layout.js";
+import { renderBrandEmail, type Brand } from "../../../shared/email/brand-layout.js";
+import type { RenderedEmail } from "../../../shared/email/layout.js";
 
-// Marketing emails (double opt-in). Links are built by the server from
-// FRONTEND_URL and signed tokens; the layout escapes them for HTML. Signed
-// with the configured sender name (EMAIL_FROM_NAME) only.
+// Marketing emails (double opt-in) in the client layout of the Figma "Email"
+// page (shared/email/brand-layout.ts). Links are built by the server from
+// FRONTEND_URL and signed tokens; the layout escapes them for HTML.
 
 export const emailTemplates = {
-  marketingConfirmationRequest(confirmUrl: string, senderName: string): RenderedEmail {
-    return renderEmailLayout({
-      subject: "Confirmez votre inscription aux offres",
-      preheader: "Un clic pour confirmer votre inscription aux offres.",
-      title: "Confirmez votre inscription",
-      paragraphs: [
-        "Bonjour,",
-        "Vous avez demandé à recevoir les offres saisonnières et les nouvelles disponibilités. Merci de confirmer votre inscription :",
-      ],
-      action: { label: "Confirmer mon inscription", url: confirmUrl },
-      notes: [
-        "Ce lien est valable 7 jours. Si vous n’êtes pas à l’origine de cette demande, ignorez simplement cet e-mail : vous ne serez pas inscrit·e.",
-      ],
-      signature: ["À bientôt,", senderName],
-    });
+  /** Asks to confirm the subscription: the person is not subscribed yet, so no unsubscribe sentence. */
+  marketingConfirmationRequest(confirmUrl: string, brand: Brand): RenderedEmail {
+    return renderBrandEmail(
+      {
+        subject: "Confirmez votre inscription aux offres",
+        preheader: "Un clic pour confirmer votre inscription aux offres.",
+        top: { kind: "header" },
+        eyebrow: "Inscription aux offres",
+        title: "Confirmez votre inscription",
+        emoji: "✉️",
+        intro: "Bonjour,",
+        paragraphs: [
+          "Vous avez demandé à recevoir les offres saisonnières et les nouvelles disponibilités. Merci de confirmer votre inscription :",
+        ],
+        button: { label: "Confirmer mon inscription", url: confirmUrl },
+        smallPrint:
+          "Ce lien est valable 7 jours. Si vous n’êtes pas à l’origine de cette demande, ignorez simplement cet e-mail : vous ne serez pas inscrit·e.",
+      },
+      brand,
+    );
   },
-  offersSubscriptionConfirmation(unsubscribeUrl: string, senderName: string): RenderedEmail {
-    return renderEmailLayout({
-      subject: "Votre inscription aux offres est confirmée",
-      preheader: "Votre inscription aux offres est confirmée.",
-      title: "Inscription confirmée",
-      paragraphs: [
-        "Bonjour,",
-        "Votre inscription aux offres saisonnières et aux nouvelles disponibilités est bien prise en compte.",
-        "Vous recevrez de temps en temps des informations sur les offres en cours et les nouveaux créneaux.",
-      ],
-      action: { label: "Me désinscrire", url: unsubscribeUrl },
-      notes: [
-        "Vous pouvez vous désinscrire à tout moment avec ce bouton. Les e-mails liés à vos rendez-vous ne sont pas concernés.",
-      ],
-      signature: ["À bientôt,", senderName],
-    });
+  /** Welcome after the confirmation (Figma 791:853), with the personal unsubscribe link. */
+  offersSubscriptionConfirmation(unsubscribeUrl: string, brand: Brand): RenderedEmail {
+    return renderBrandEmail(
+      {
+        subject: "Votre inscription aux offres est confirmée",
+        preheader: "Merci pour votre inscription !",
+        top: { kind: "header" },
+        eyebrow: "Inscription confirmée",
+        title: "Bienvenue",
+        emoji: "🤍",
+        intro: "Merci pour votre inscription !",
+        paragraphs: [
+          "Vous faites désormais partie de nos privilégiés et serez parmi les premiers à découvrir nos offres saisonnières, tarifs spéciaux et invitations exclusives.",
+        ],
+        highlight: "Nous avons hâte de prendre soin de vous.",
+        button: { label: "Réserver une séance", url: `${brand.frontendUrl}/reserver` },
+        unsubscribeUrl,
+      },
+      brand,
+    );
   },
 };

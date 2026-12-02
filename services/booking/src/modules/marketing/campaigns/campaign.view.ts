@@ -6,6 +6,8 @@ export type CampaignView = {
   id: string;
   subject: string;
   intro: string;
+  /** Title of the offer card; null: "Offre de saison". */
+  offerTitle: string | null;
   status: MarketingCampaignStatus;
   /** The linked sales, in the email's order (ended ones included). */
   saleIds: string[];
@@ -27,6 +29,7 @@ export const toCampaignView = ({ campaign, saleIds, offers, stats }: CampaignWit
   id: campaign.id,
   subject: campaign.subject,
   intro: campaign.intro,
+  offerTitle: campaign.offerTitle,
   status: campaign.status,
   saleIds,
   offers,

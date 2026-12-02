@@ -4,6 +4,7 @@ import type { PublicServiceView } from "../src/modules/catalog/catalog.service.j
 import type { AdminSaleView, AdminServiceView } from "../src/modules/catalog/service-sale.view.js";
 import type { CampaignOffer } from "../src/modules/marketing/campaigns/campaign-email.js";
 import type { CampaignView } from "../src/modules/marketing/campaigns/campaign.view.js";
+import type { GiftCardView } from "../src/modules/gift-cards/issued/issued-card.view.js";
 import type { AdminBookingView, ClientBookingView } from "../src/modules/bookings/booking.view.js";
 import type { AdminGiftCardRequestView, ClientGiftCardRequestView } from "../src/modules/gift-cards/gift-card.view.js";
 import type { MarketingStatus } from "../src/modules/marketing/consent.js";
@@ -17,6 +18,7 @@ import type {
   adminServiceSchema,
   campaignOfferSchema,
   campaignSchema,
+  giftCardSchema,
   clientGiftCardRequestSchema,
   clientBookingSchema,
   clientNotificationSchema,
@@ -45,6 +47,7 @@ const checks: true[] = [
   true satisfies Same<z.output<typeof adminServiceSchema>, AdminServiceView>,
   true satisfies Same<z.output<typeof campaignSchema>, CampaignView>,
   true satisfies Same<z.output<typeof campaignOfferSchema>, CampaignOffer>,
+  true satisfies Same<z.output<typeof giftCardSchema>, GiftCardView>,
 ];
 
 describe("documented response schemas", () => {

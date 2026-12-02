@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { OutboxEvent, Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { HANDLED_EVENT_TYPES, parseBookingEvent } from "./event-contract.js";
+import { audienceEmail, ISSUED_GIFT_CARD_AGGREGATE, parseIssuedGiftCardEvent } from "./gift-card-issued-contract.js";
 import { GIFT_CARD_AGGREGATE, parseGiftCardEvent } from "./gift-card-contract.js";
 
 /**
@@ -58,6 +59,13 @@ export const planNewEvents = async (
 
   const planned: PlannedEvent[] = [];
   for (const row of events) {
+    if (row.aggregateType === ISSUED_GIFT_CARD_AGGREGATE) {
+      const result = await planIssuedGiftCardEvent(prisma, row, { now });
+      if (result !== null) {
+        planned.push(result);
+      }
+      continue;
+    }
     if (row.aggregateType === GIFT_CARD_AGGREGATE) {
       const result = await planGiftCardEvent(prisma, row, { now, studioEmail });
       if (result !== null) {
@@ -166,6 +174,66 @@ const planGiftCardEvent = (
           recipientEmail: studioEmail,
           nextAttemptAt: now,
         },
+      ],
+      skipDuplicates: true,
+    });
+    return { eventId: row.id, status: "planned", reasonCode: null };
+  });
+};
+
+/**
+ * An issued gift card (gift-card-issued-contract.ts): one email to the giver
+ * or the receiver, due at once, never superseded. The delivery's bookingId
+ * column holds the card id; the recipient role is "client" (a person, not
+ * the studio).
+ */
+const planIssuedGiftCardEvent = (prisma: PrismaClient, row: OutboxEvent, { now }: { now: Date }): Promise<PlannedEvent | null> => {
+  const parsed = parseIssuedGiftCardEvent(row);
+  return prisma.$transaction(async (tx): Promise<PlannedEvent | null> => {
+    const inserted = await tx.notificationEvent.createMany({
+      data: [
+        {
+          eventId: row.id,
+          position: row.position,
+          status: parsed.ok ? "planned" : "invalid",
+          reasonCode: parsed.ok ? null : parsed.reason,
+          processedAt: now,
+        },
+      ],
+      skipDuplicates: true,
+    });
+    if (inserted.count === 0) {
+      return null; // planned concurrently by another worker
+    }
+    if (!parsed.ok) {
+      return { eventId: row.id, status: "invalid", reasonCode: parsed.reason };
+    }
+    const email = audienceEmail(parsed.payload);
+    const valid = recipientEmailSchema.safeParse(email).success;
+    await tx.notificationDelivery.createMany({
+      data: [
+        valid
+          ? {
+              eventId: row.id,
+              eventPosition: row.position,
+              eventType: row.type,
+              bookingId: parsed.payload.giftCardId,
+              recipientRole: "client",
+              recipientEmail: email,
+              nextAttemptAt: now,
+            }
+          : {
+              eventId: row.id,
+              eventPosition: row.position,
+              eventType: row.type,
+              bookingId: parsed.payload.giftCardId,
+              recipientRole: "client",
+              recipientEmail: null,
+              nextAttemptAt: now,
+              status: "failed",
+              resultCode: "recipient_invalid",
+              completedAt: now,
+            },
       ],
       skipDuplicates: true,
     });

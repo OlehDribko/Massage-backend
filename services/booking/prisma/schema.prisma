@@ -72,6 +72,8 @@ model UserProfile {
   serviceSalesUpdated          ServiceSale[]                 @relation("ServiceSaleUpdatedBy")
   serviceSaleRequests          ServiceSaleRequest[]
   campaignsCreated             MarketingCampaign[]           @relation("CampaignCreatedBy")
+  giftCardsIssued              GiftCard[]
+  giftCardWriteRequests        GiftCardWriteRequest[]
   campaignsLaunched            MarketingCampaign[]           @relation("CampaignLaunchedBy")
 }
 
@@ -144,6 +146,8 @@ model MarketingCampaign {
   id                  String                  @id @default(uuid()) @db.Uuid
   subject             String
   intro               String
+  // Title of the offer card (Figma variant A); null: "Offre de saison".
+  offerTitle          String?
   status              MarketingCampaignStatus @default(draft)
   createdByProfileId  String                  @db.Uuid
   createdBy           UserProfile             @relation("CampaignCreatedBy", fields: [createdByProfileId], references: [id], onDelete: Restrict)
@@ -237,8 +241,9 @@ model Service {
   createdAt       DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
 
-  bookings Booking[]
-  sales    ServiceSale[]
+  bookings  Booking[]
+  sales     ServiceSale[]
+  giftCards GiftCard[]
 }
 
 // Seasonal sale ("Offre de saison"): a lower price of one service for a
@@ -600,6 +605,7 @@ model GiftCardRequest {
   updatedAt               DateTime               @updatedAt @db.Timestamptz(3)
 
   statusChanges GiftCardRequestStatusChange[]
+  giftCards     GiftCard[]
 
   @@unique([clientProfileId, idempotencyKey])
   @@index([createdAt])
@@ -622,4 +628,67 @@ model GiftCardRequestStatusChange {
   changedAt          DateTime               @db.Timestamptz(3)
 
   @@index([requestId, changedAt])
+}
+
+// ---------------------------------------------------------------------------
+// Gift cards issued by the admin (docs/gift-card-requests.md, "Видача карти").
+// Sold outside the site (no payment, no code to redeem here): the admin
+// records the card and the system emails it to the giver and the receiver
+// (outbox events gift_card.issued, one per recipient).
+// ---------------------------------------------------------------------------
+
+enum GiftCardKind {
+  // A massage: one Service row (massage + duration); its name and duration are kept.
+  service
+  // An amount in integer euro cents.
+  amount
+}
+
+model GiftCard {
+  id                   String           @id @default(uuid()) @db.Uuid
+  // As the admin typed it (trimmed), e.g. "CC-2026-0004".
+  serialNumber         String
+  // lower(serialNumber): unique regardless of case.
+  serialKey            String           @unique
+  kind                 GiftCardKind
+  serviceId            String?          @db.Uuid
+  service              Service?         @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  serviceName          String?
+  durationMinutes      Int?
+  amountCents          Int?
+  // Names and emails of the giver and the receiver; erased (all null) by the
+  // retention purge 12 months after validUntil (personalDataErasedAt set).
+  senderFirstName      String?
+  senderLastName       String?
+  senderEmail          String?
+  recipientFirstName   String?
+  recipientLastName    String?
+  recipientEmail       String?
+  personalDataErasedAt DateTime?        @db.Timestamptz(3)
+  // Local dates (Europe/Paris).
+  issuedOn             DateTime         @db.Date
+  validUntil           DateTime         @db.Date
+  giftCardRequestId    String?          @db.Uuid
+  giftCardRequest      GiftCardRequest? @relation(fields: [giftCardRequestId], references: [id], onDelete: Restrict)
+  createdByProfileId   String           @db.Uuid
+  createdBy            UserProfile      @relation(fields: [createdByProfileId], references: [id], onDelete: Restrict)
+  createdAt            DateTime         @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@index([giftCardRequestId])
+}
+
+// Idempotency-Key of the admin's gift card writes (issue, resend).
+model GiftCardWriteRequest {
+  adminProfileId     String      @db.Uuid
+  admin              UserProfile @relation(fields: [adminProfileId], references: [id], onDelete: Restrict)
+  idempotencyKey     String
+  // "issue" or "resend".
+  operation          String
+  // SHA-256 of the request (no personal data kept here).
+  requestFingerprint String
+  giftCardId         String      @db.Uuid
+  createdAt          DateTime    @db.Timestamptz(3)
+
+  @@id([adminProfileId, idempotencyKey])
 }

@@ -343,3 +343,50 @@ HTTP-запит ─> транзакція календаря: Booking + OutboxEv
 - **Типи подій.** `HANDLED_EVENT_TYPES` цього релізу = події бронювань + `gift_card_request.created`. Сумісність зі старішими процесами — розділ 13: реліз із фільтром типів (PR #55) розгортається **до** цього; відкат — лише на нього або новіший.
 - **Міграція** `20261112120000_gift_card_requests` додає таблиці й enum і **змінює CHECK-обмеження наявних таблиць**: `OutboxEvent_type_known`, `OutboxEvent_aggregate_type` і `NotificationDelivery_event_type` (DROP + ADD, лише розширення на новий тип).
 
+
+## 15. Розкладка листів для клієнтів (макет Figma «Email», 2026-12-02)
+
+`src/shared/email/brand-layout.ts` — для листів клієнтам:
+- підтвердження підписки й «Inscription confirmée» (791:853);
+- сезонна пропозиція, варіант A (1052:2747) — [marketing-campaigns.md](marketing-campaigns.md), розділ 4;
+- подарункова карта (1040:1748 / 1040:1824).
+
+Службові листи студії (нові записи, заявки на карти) й листи клієнту про записи лишаються в `layout.ts`, без змін.
+
+**Спільне:**
+- **Каркас:** ширина 600, тіло `#fdfdfd`, шрифти Montserrat / Faustina з фолбеками.
+- **Тіло:** відступи 40/60 (на телефоні ≤ 600 px — 24/20), проміжки між блоками 28–32.
+- **Текст:**
+  - надзаголовок — 12px 500 великими, `#cc7753`;
+  - заголовок — Faustina 36px (на телефоні 30px) з емодзі;
+  - вступ — 16px; текст — 14px; виділений рядок — 16px 600.
+- **Кнопка:** золота пігулка `#cd984f`.
+- **Підпис:** аватар `avatar-stefaniia.jpg`, «À très bientôt,» / «Votre spécialiste, Stefaniia».
+- **Підвал** `#f4efe8`: «{STUDIO_PHONE} · {STUDIO_EMAIL}» і «{STUDIO_ADDRESS} · {STUDIO_HOURS}»; відсутні значення пропускаються. Лише в маркетингових листах — речення «Vous recevez cet e-mail car vous vous êtes inscrit(e) à nos offres… [désinscrire]…» з особистим посиланням відписки. У листах карти цього речення немає.
+- **Картинки:** з frontend — `EMAIL_ASSETS_URL` (за замовчуванням `FRONTEND_URL/email`): `header.jpg`, `gift-card.jpg`, `offer.jpg`, `avatar-stefaniia.jpg`, `icon-phone.png`, `icon-mail.png`, `icon-pin.png`. Кожен `<img>` з `width`, `height` і `alt`; SVG немає.
+- **Текстова версія:** для кожного листа, з тим самим вмістом.
+
+**Листи подарункової карти:**
+- **Згори** — темна смуга 28px (`#2e2720`).
+- **Тому, хто дарує:** тема «Votre carte cadeau pour {отримувач} est prête», заголовок «Votre carte est prête 🎁».
+- **Тому, хто отримує:** тема «{дарувальник} vous offre une carte cadeau», заголовок «Un cadeau pour vous 🎁».
+- **Сама карта** — 480 px, рамка `#d7c5aa`, радіус 16:
+  - **верх:** фон `gift-card.jpg` (запасний колір `#1c1914`), «MASSAGE BY STEFANIA BEN», бейдж «N° {номер}», «Carte cadeau», «Un moment de détente offert par …»;
+  - **деталі:** Bénéficiaire; для масажу — Massage / Durée; для суми — À utiliser pour / Valeur; дати видачі й чинності у форматі дд/мм/рррр;
+  - **низ** `#f4efe8`: «SUR RENDEZ-VOUS» і контакти з іконками.
+
+  Півкола-«вирізи» з макета пропущено.
+- **Під картою:** «Pour réserver, indiquez simplement le numéro de la carte.», кнопка «Réserver une séance» → `FRONTEND_URL/reserver`, підпис.
+- **Без `FRONTEND_URL`** лист карти не формується: доставка `failed`, `email_layout_not_configured`.
+
+**Конфігурація** (необов'язкова; відсутні значення не показуються):
+
+| Змінна | Значення |
+|---|---|
+| `STUDIO_PHONE` | Телефон студії (до 40 символів) |
+| `STUDIO_EMAIL` | Контактний e-mail студії (не відправник) |
+| `STUDIO_ADDRESS` | Адреса (до 200 символів) |
+| `STUDIO_HOURS` | Години, напр. «Mar – Dim, 10h – 19h». Значення за замовчуванням немає: не задано — годин у підвалі немає |
+| `EMAIL_ASSETS_URL` | Адреса картинок; за замовчуванням `FRONTEND_URL/email` |
+
+**Прев'ю:** `npm run email:preview -w services/booking` — усі листи з тестовими даними й картинками з production frontend.

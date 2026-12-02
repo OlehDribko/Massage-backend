@@ -77,7 +77,7 @@ export const errorSchema = z
     missingSettings: z
       .array(z.string())
       .optional()
-      .meta({ description: "CAMPAIGN_SENDER_DETAILS_MISSING: server settings to set (MARKETING_SENDER_ADDRESS, MARKETING_SENDER_CONTACT, PUBLIC_API_URL)" }),
+      .meta({ description: "CAMPAIGN_SENDER_DETAILS_MISSING: server settings to set (STUDIO_PHONE, STUDIO_EMAIL, STUDIO_ADDRESS, PUBLIC_API_URL)" }),
     providerCode: z.string().optional().meta({ description: "CAMPAIGN_TEST_NOT_SENT: fixed code of the provider failure" }),
     saleStatus: z
       .enum(["scheduled", "active", "finished"])
@@ -464,6 +464,56 @@ export const adminGiftCardRequestListSchema = z
   })
   .meta({ id: "AdminGiftCardRequestList" });
 
+// --- Admin issued gift cards ------------------------------------------------------
+
+const giftCardPerson = z.strictObject({ firstName: z.string(), lastName: z.string(), email: z.string() });
+const giftCardEmailState = z
+  .strictObject({
+    status: z.enum(["pending", "sent", "failed"]).meta({ description: "pending: queued or retried (also while emails are off on the server); sent: accepted by the provider (not delivered); failed: not sent" }),
+    reason: z.string().nullable().meta({ description: "Fixed code when failed (e.g. recipient_not_allowed in a test environment, attempts_exhausted); otherwise null" }),
+    requestedAt: instant.meta({ description: "When this email was requested (issue or the last resend)" }),
+  })
+  .nullable();
+
+export const giftCardSchema = z
+  .strictObject({
+    id: uuid,
+    serialNumber: z.string().meta({ description: "As typed by the admin (trimmed); unique regardless of case" }),
+    kind: z.enum(["service", "amount"]),
+    service: z
+      .strictObject({ id: uuid, name: z.string(), durationMinutes: z.int() })
+      .nullable()
+      .meta({ description: "service cards: the service at issue (snapshot); null for amount cards" }),
+    amountCents: cents.nullable().meta({ description: "amount cards: integer euro cents; null for service cards" }),
+    sender: giftCardPerson.nullable().meta({ description: "Who gives the card; null once erased (retention: 12 months after validUntil)" }),
+    recipient: giftCardPerson.nullable().meta({ description: "Who receives it; null once erased (retention)" }),
+    issuedOn: localDate,
+    validUntil: localDate,
+    giftCardRequestId: uuid.nullable().meta({ description: "The client's request this card answers, if any" }),
+    createdByProfileId: uuid,
+    createdAt: instant,
+    personalDataErasedAt: instant
+      .nullable()
+      .meta({ description: "When the names and emails were erased (12 months after validUntil); null while kept. Show as \"données supprimées\"" }),
+    emails: z
+      .strictObject({
+        sender: giftCardEmailState.meta({ description: "The giver's latest email; null when the giver gets none (same address as the receiver)" }),
+        recipient: giftCardEmailState.meta({ description: "The receiver's latest email" }),
+      })
+      .meta({ description: "State of the latest email of each recipient" }),
+  })
+  .meta({ id: "GiftCard" });
+
+export const giftCardResultSchema = z.strictObject({ giftCard: giftCardSchema }).meta({ id: "GiftCardResult" });
+
+export const giftCardResendResultSchema = z
+  .strictObject({ giftCard: giftCardSchema, changed: z.boolean().meta({ description: "false: a repeat of an earlier request, nothing queued" }) })
+  .meta({ id: "GiftCardResendResult" });
+
+export const giftCardListSchema = z
+  .strictObject({ page: z.int(), pageSize: z.int(), total: z.int(), giftCards: z.array(giftCardSchema).meta({ description: "Newest first" }) })
+  .meta({ id: "GiftCardList" });
+
 // --- Admin seasonal offers emails ------------------------------------------------
 
 export const campaignOfferSchema = z
@@ -471,6 +521,7 @@ export const campaignOfferSchema = z
     saleId: uuid,
     serviceId: uuid,
     serviceName: z.string(),
+    serviceDescription: z.string().nullable().meta({ description: "The service's client-facing description (catalogue), shortened in the email; null when none" }),
     durationMinutes: z.int(),
     regularPriceCents: cents.meta({ description: "The service's regular price now (crossed out in the email)" }),
     salePriceCents: cents,
@@ -486,6 +537,10 @@ export const campaignSchema = z
     id: uuid,
     subject: z.string().meta({ description: "Subject of the email (the admin's text, one line, 1–150 characters)" }),
     intro: z.string().meta({ description: "Introduction (the admin's text, 1–2000 characters; blank lines separate paragraphs)" }),
+    offerTitle: z
+      .string()
+      .nullable()
+      .meta({ description: "Title of the offer card (up to 80 characters, e.g. the massage or its category); null: \"Offre de saison\"" }),
     status: z.enum(["draft", "sending", "sent", "cancelled", "stopped_no_offers"]),
     saleIds: z.array(uuid).meta({ description: "Linked seasonal sales, in the email's order (ended ones included)" }),
     offers: z.array(campaignOfferSchema).meta({ description: "What the email shows now: the linked sales that have not ended" }),
