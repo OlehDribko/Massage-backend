@@ -5,7 +5,8 @@ import type { Logger } from "../../../logging/logger.js";
 import type { EmailProvider, SendOutcome } from "../../../notifications/provider.js";
 import type { ActionTokenService } from "../../email/tokens/action-token.service.js";
 import { addDays, localDateTimeOf, localDateTimeToInstant } from "../../schedule/zoned-time.js";
-import { liveOffers, renderCampaignEmail, unsubscribeLinks, type CampaignOffer, type CampaignSender } from "./campaign-email.js";
+import type { Brand } from "../../../shared/email/brand-layout.js";
+import { firstNameOf, liveOffers, renderCampaignEmail, unsubscribeLinks, type CampaignOffer } from "./campaign-email.js";
 
 /**
  * Sending of seasonal offers emails (docs/marketing-campaigns.md, "Черга").
@@ -49,10 +50,9 @@ export const DEFAULT_CAMPAIGN_TUNING: CampaignTuning = {
 
 export type CampaignSendingConfig = {
   dailyLimit: number;
-  frontendUrl: string;
-  bookingUrl: string;
+  /** Images, buttons and the studio's footer of the email. */
+  brand: Brand;
   publicApiUrl: string;
-  sender: CampaignSender;
   /** Outside production: only these addresses get campaign emails; others are skipped. */
   recipientAllowlist: ReadonlySet<string> | null;
   timeZone: string;
@@ -286,16 +286,23 @@ export const createCampaignSender = (deps: CampaignSenderDeps): CampaignSenderRu
     }
     const links = unsubscribeLinks({
       token: deps.tokens.createToken("marketing_unsubscribe", row.subscriptionId),
-      frontendUrl: config.frontendUrl,
+      frontendUrl: config.brand.frontendUrl,
       publicApiUrl: config.publicApiUrl,
+    });
+    // "Bonjour {name}" when a profile with this verified address has a name.
+    const profile = await prisma.userProfile.findFirst({
+      where: { email, emailVerified: true, deletedAt: null, name: { not: null } },
+      select: { name: true },
+      orderBy: { createdAt: "asc" },
     });
     const rendered = renderCampaignEmail({
       subject: row.campaign.subject,
       intro: row.campaign.intro,
+      offerTitle: row.campaign.offerTitle,
       offers,
-      bookingUrl: config.bookingUrl,
+      firstName: firstNameOf(profile?.name ?? null),
       unsubscribeUrl: links.pageUrl,
-      sender: config.sender,
+      brand: config.brand,
     });
     const outcome = await deps.provider.send({
       to: email,

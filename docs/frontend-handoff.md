@@ -230,6 +230,29 @@ cancelled = закрита (помилкова / дубль / відкликан
    «Перенести до …» — включно; «Скасувати до …» (cancelUntil = startsAt) — виключно. Доступність кнопок і далі лише з allowedActions.
 ```
 
+## Видача подарункових карт і нові листи (гілка `feature/email-layout-gift-cards`)
+
+```
+Адмінка, лише admin. Повний опис — docs/gift-card-requests.md, розділ 10.
+POST /api/admin/gift-cards + Idempotency-Key (новий ключ на кожну карту)
+  { kind: "service", serviceId } | { kind: "amount", amountCents },
+  serialNumber (1–40: літери/цифри/-/ /пробіл), sender { firstName, lastName, email }, recipient { … },
+  issuedOn? (YYYY-MM-DD, за замовч. сьогодні), validUntil? (за замовч. +6 міс.), giftCardRequestId?
+  → 201 { giftCard }; повтор → 200 + Idempotent-Replayed.
+  400 VALIDATION_FAILED { errors[].field }, 404 SERVICE_NOT_FOUND, 409 GIFT_CARD_SERIAL_TAKEN (без урахування регістру), 422 IDEMPOTENCY_KEY_REUSED.
+GET /api/admin/gift-cards?page=&pageSize= → { page, pageSize, total, giftCards } (новіші першими)
+GET /api/admin/gift-cards/{id} → { giftCard } | 404 GIFT_CARD_NOT_FOUND
+POST /api/admin/gift-cards/{id}/resend + Idempotency-Key { to: "sender"|"recipient"|"both" } → { giftCard, changed }
+GiftCard = { id, serialNumber, kind, service: { id, name, durationMinutes } | null, amountCents | null,
+  sender, recipient, issuedOn, validUntil, giftCardRequestId, createdByProfileId, createdAt,
+  emails: { sender: State | null, recipient: State } }   State = { status: "pending"|"sent"|"failed", reason, requestedAt }
+  sender = null, коли e-mail однакові (надсилається один лист — отримувачу).
+Кампанії: нове необов'язкове поле offerTitle (≤ 80) у POST/PATCH і відповідях — заголовок картки акції
+  (назва масажу чи категорії; null → «Offre de saison»). CampaignOffer має serviceDescription.
+Кнопка листа акції веде на /reserver#sec-promotions — потрібен якір блоку «Promotions en cours».
+Кнопки листів підписки й карти — на /reserver. Картинки листів — FRONTEND_URL/email/*.
+```
+
 ## Розсилка сезонних пропозицій (гілка `feature/seasonal-campaigns`)
 
 ```

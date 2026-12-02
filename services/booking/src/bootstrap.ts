@@ -1,7 +1,9 @@
 import { Router, type Express } from "express";
 import type { Database } from "./shared/database/database.js";
 import { createApp } from "./app.js";
-import type { AppConfig, MarketingConfig } from "./config/config.js";
+import type { AppConfig, EmailBrandConfig, MarketingConfig } from "./config/config.js";
+import type { Brand } from "./shared/email/brand-layout.js";
+import { brandOf } from "./shared/email/brand-config.js";
 import { createReadinessProbe } from "./http/health.js";
 import { createAuthenticate } from "./http/auth/authenticate.js";
 import { createFirebaseIdentityProvider } from "./integrations/firebase/firebase-identity-provider.js";
@@ -17,6 +19,8 @@ import { createCatalogService } from "./modules/catalog/catalog.service.js";
 import { createAdminServiceSalesRouter, createAdminServicesRouter } from "./modules/catalog/service-sale.routes.js";
 import { createServiceSaleService } from "./modules/catalog/service-sale.service.js";
 import { createAdminCampaignRouter } from "./modules/marketing/campaigns/campaign.routes.js";
+import { createAdminIssuedGiftCardRouter } from "./modules/gift-cards/issued/issued-card.routes.js";
+import { createIssuedGiftCardService } from "./modules/gift-cards/issued/issued-card.service.js";
 import { createCampaignService, type CampaignSendingSettings } from "./modules/marketing/campaigns/campaign.service.js";
 import { createBrevoProvider } from "./notifications/brevo-provider.js";
 import type { EmailProvider } from "./notifications/provider.js";
@@ -47,14 +51,16 @@ export type NotificationsRuntime = {
   wake: () => void;
 };
 
+/** The brand of marketing emails: marketing always has its FRONTEND_URL. */
+export const marketingBrand = (marketing: MarketingConfig, emailBrand: EmailBrandConfig): Brand => {
+  const base = marketing.frontendUrl.replace(/\/+$/, "");
+  return brandOf(emailBrand, base) ?? { frontendUrl: base, assetsUrl: `${base}/email`, studio: emailBrand.studio };
+};
+
 /** Campaign settings from the marketing configuration (shared with server.ts). */
-export const campaignSettings = (marketing: MarketingConfig, timeZone: string): CampaignSendingSettings => ({
+export const campaignSettings = (marketing: MarketingConfig, emailBrand: EmailBrandConfig, timeZone: string): CampaignSendingSettings => ({
   dailyLimit: marketing.campaigns.dailyLimit,
-  frontendUrl: marketing.frontendUrl,
-  bookingUrl: marketing.campaigns.bookingUrl,
-  senderName: marketing.emailFromName,
-  postalAddress: marketing.campaigns.postalAddress,
-  contact: marketing.campaigns.contact,
+  brand: marketingBrand(marketing, emailBrand),
   publicApiUrl: marketing.campaigns.publicApiUrl,
   recipientAllowlist: marketing.recipientAllowlist,
   timeZone,
@@ -142,6 +148,7 @@ export const createApplication = ({
               brevoApiKey: config.marketing.brevoApiKey,
               fromName: config.marketing.emailFromName,
               fromEmail: config.marketing.emailFromEmail,
+              brand: marketingBrand(config.marketing, config.emailBrand),
             }),
           tokens: createActionTokenService(config.marketing.actionTokenSecret),
           frontendUrl: config.marketing.frontendUrl,
@@ -212,6 +219,14 @@ export const createApplication = ({
     );
     admin.use("/bookings", createAdminBookingRouter({ bookings, rules, now, notificationStatus }));
     admin.use("/gift-card-requests", createAdminGiftCardRouter({ giftCards, notificationStatus }));
+    // Gift cards sold outside the site: the card is emailed through the outbox; a write wakes the sender.
+    const issuedCards = createIssuedGiftCardService({
+      prisma: database.prisma,
+      timeZone: rules.timeZone,
+      now,
+      ...(notifications === undefined ? {} : { afterWrite: notifications.wake }),
+    });
+    admin.use("/gift-cards", createAdminIssuedGiftCardRouter(issuedCards));
     // Seasonal sales: own transaction with row locks of the services, not the calendar lock.
     const sales = createServiceSaleService({ prisma: database.prisma, timeZone: rules.timeZone, now });
     admin.use("/services", createAdminServicesRouter({ sales, timeZone: rules.timeZone, now }));
@@ -231,7 +246,7 @@ export const createApplication = ({
             requestTimeoutMs: MARKETING_BREVO_TIMEOUT_MS,
           }),
         tokens: createActionTokenService(marketing.actionTokenSecret),
-        settings: campaignSettings(marketing, rules.timeZone),
+        settings: campaignSettings(marketing, config.emailBrand, rules.timeZone),
         sendingAvailable: notifications !== undefined,
         wake: notifications?.wake ?? (() => undefined),
         now,

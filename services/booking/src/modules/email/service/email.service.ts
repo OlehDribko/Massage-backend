@@ -1,5 +1,6 @@
 import { BrevoClient } from "@getbrevo/brevo";
 import { classifyBrevoError } from "../../../integrations/brevo/brevo-errors.js";
+import type { Brand } from "../../../shared/email/brand-layout.js";
 import type { RenderedEmail } from "../../../shared/email/layout.js";
 import { emailTemplates } from "../templates/email.templates.js";
 import type { SendTransactionalEmailType } from "../types/email.types.js";
@@ -8,6 +9,8 @@ export type EmailServiceConfig = {
   brevoApiKey: string;
   fromName: string;
   fromEmail: string;
+  /** Layout of client emails: images, buttons, studio footer. */
+  brand: Brand;
   /** Tests only: a fake transport (no network, no real email). */
   fetchImpl?: typeof fetch;
 };
@@ -49,6 +52,7 @@ export const createBrevoMarketingMailer = ({
   brevoApiKey,
   fromName,
   fromEmail,
+  brand,
   fetchImpl,
 }: EmailServiceConfig): MarketingMailer => {
   const brevo = new BrevoClient({
@@ -97,8 +101,8 @@ export const createBrevoMarketingMailer = ({
 
   return {
     sendConfirmationRequest: (email, confirmUrl, idempotencyKey) =>
-      send(message(email, emailTemplates.marketingConfirmationRequest(confirmUrl, fromName)), idempotencyKey),
+      send(message(email, emailTemplates.marketingConfirmationRequest(confirmUrl, brand)), idempotencyKey),
     sendSubscriptionConfirmed: (email, unsubscribeUrl, idempotencyKey) =>
-      send(message(email, emailTemplates.offersSubscriptionConfirmation(unsubscribeUrl, fromName)), idempotencyKey),
+      send(message(email, emailTemplates.offersSubscriptionConfirmation(unsubscribeUrl, brand)), idempotencyKey),
   };
 };

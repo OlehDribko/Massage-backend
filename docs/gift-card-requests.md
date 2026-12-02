@@ -181,3 +181,52 @@
 - **Відкат.** Після появи першої заявки — лише на ревізію PR #55 або новішу: заявки тоді недоступні (`404`), а їхні листи чекають повернення цього релізу. На `734c672` і старіші образи відкат **небезпечний**. Міграцію відкочувати не потрібно.
 - **Колонка `NotificationDelivery.bookingId`** для подій заявок містить id заявки. Колонку не перейменовано: старіші версії Prisma Client її читають. Id — UUID, тож ланцюжки доставок бронювань і заявок не змішуються.
 - **API бронювань не змінився:** ті самі маршрути, коди й поля. `Idempotency-Key` тепер перевіряє спільна функція з тими самими кодами.
+
+## 10. Видача карти адміністратором (`/api/admin/gift-cards`, 2026-12-02)
+
+Карту продають поза сайтом (оплат і кодів на сайті немає). Адміністратор вносить дані, а система надсилає карту листом тому, хто дарує, і тому, хто отримує. Код — `src/modules/gift-cards/issued/`, лист — `src/notifications/gift-card-issued-template.ts`.
+
+**Модель `GiftCard`** (міграція `20261203120000_email_layout_gift_cards`):
+
+| Поле | Значення |
+|---|---|
+| `serialNumber` | Як ввів адмін (обрізаний), 1–40 символів: літери, цифри, `-`, `/`, пробіл. Унікальний без урахування регістру (`serialKey` = нижній регістр, унікальний ключ БД) → `409 GIFT_CARD_SERIAL_TAKEN` |
+| `kind` | `service`: `serviceId` (рядок `Service` = масаж + тривалість, не архівний) і знімок `serviceName`, `durationMinutes`. `amount`: `amountCents` (> 0, цілі центи) |
+| `sender*`, `recipient*` | Ім'я, прізвище (1–80), e-mail (нижній регістр) того, хто дарує, і того, хто отримує. Обидва e-mail обов'язкові; можуть збігатися |
+| `issuedOn`, `validUntil` | Локальні дати Europe/Paris. `issuedOn` — за замовчуванням сьогодні; `validUntil` — за замовчуванням `issuedOn` + 6 календарних місяців, а якщо такого дня немає — останній день місяця (31 серпня → 28/29 лютого). Не раніше `issuedOn` |
+| `giftCardRequestId` | Необов'язково: заявка, за якою видано карту (має існувати) |
+| `createdByProfileId`, `createdAt` | Хто й коли |
+
+`GiftCardWriteRequest` зберігає `Idempotency-Key` видачі й повторного надсилання: адмін, ключ, операція, відбиток тіла.
+
+**API** (лише admin):
+
+| Запит | Відповідь |
+|---|---|
+| `POST /api/admin/gift-cards` + `Idempotency-Key` | `201 { giftCard }`. Повтор з тим самим ключем і тілом → `200` + `Idempotent-Replayed: true`, нових листів немає. Той самий ключ з іншим тілом → `422 IDEMPOTENCY_KEY_REUSED`. Помилки: `400 VALIDATION_FAILED` з `errors[].field`, `404 SERVICE_NOT_FOUND`, `409 GIFT_CARD_SERIAL_TAKEN` |
+| `GET /api/admin/gift-cards?page=&pageSize=` | `200 { page, pageSize, total, giftCards }` — від новіших; пагінація як у заявок |
+| `GET /api/admin/gift-cards/:id` | `200 { giftCard }` або `404 GIFT_CARD_NOT_FOUND` |
+| `POST /api/admin/gift-cards/:id/resend` + `Idempotency-Key` `{ "to": "sender" \| "recipient" \| "both" }` | `200 { giftCard, changed }`. Повтор → `changed: false`, нових листів немає |
+
+Тіло видачі:
+```json
+{ "kind": "service", "serviceId": "…", "serialNumber": "CC-2026-0004",
+  "sender": { "firstName": "Marie", "lastName": "Dupont", "email": "marie@example.com" },
+  "recipient": { "firstName": "Paul", "lastName": "Martin", "email": "paul@example.com" },
+  "issuedOn": "2026-12-02", "validUntil": "2027-06-02", "giftCardRequestId": "…" }
+```
+Для карти на суму — `"kind": "amount", "amountCents": 12000` замість `serviceId`. `issuedOn`, `validUntil` і `giftCardRequestId` необов'язкові.
+
+`giftCard.emails = { sender, recipient }` показує стан останнього листа кожному:
+- `{ status: "pending" | "sent" | "failed", reason, requestedAt }`;
+- `pending` — у черзі чи на повторі, а також коли листи на сервері вимкнено;
+- `sent` — прийнято Brevo;
+- `failed` — не надіслано, з кодом у `reason` (напр. `recipient_not_allowed` на staging);
+- `sender: null` — коли адреси однакові.
+
+**Листи** — події outbox `gift_card.issued` (агрегат `gift_card`, по одній на одержувача), записані в тій самій транзакції, що й карта чи повторне надсилання. Їх надсилає наявний обробник Notifications, з наявним allowlist тестових адрес.
+- Якщо e-mail збігаються, надсилається один лист — варіант для отримувача.
+- Доставка має `recipientRole = client`, а `bookingId` містить id карти.
+- Вигляд листів — [notifications.md](notifications.md), розділ 15.
+
+**Сумісність.** Міграція розширює CHECK `OutboxEvent_type_known`, `OutboxEvent_aggregate_type` і `NotificationDelivery_event_type` на `gift_card.issued` (DROP + ADD). Старіша версія обробника таких подій не бере: вона планує лише типи, які знає. Видача доступна лише в новій версії API.

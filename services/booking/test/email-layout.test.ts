@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { TEST_BRAND } from "./helpers/brand.js";
 import { emailTemplates } from "../src/modules/email/templates/email.templates.js";
 import { EMAIL_COLORS, renderEmailLayout } from "../src/shared/email/layout.js";
 
@@ -49,23 +50,34 @@ describe("email layout", () => {
   });
 });
 
-describe("marketing emails", () => {
-  it("confirmation request: the link as a button and in the text, signed with the configured sender name", () => {
+describe("marketing emails (client layout, Figma 791:853)", () => {
+  it("confirmation request: header photo, the link as a button and in the text; no unsubscribe sentence (not subscribed yet)", () => {
     const url = "https://massage-e9zb.vercel.app/marketing/confirm?token=abc.def";
-    const email = emailTemplates.marketingConfirmationRequest(url, SENDER);
+    const email = emailTemplates.marketingConfirmationRequest(url, TEST_BRAND);
     expect(email.subject).toBe("Confirmez votre inscription aux offres");
+    expect(email.html).toContain('src="https://front.example.invalid/email/header.jpg" width="600" height="267"');
     expect(email.html).toContain(`href="${url}"`);
     expect(email.text).toContain(`Confirmer mon inscription : ${url}`);
     expect(email.text).toContain("valable 7 jours");
-    expect(email.text.endsWith(`À bientôt,\n${SENDER}`)).toBe(true);
-    expect(`${email.html}${email.text}`).not.toMatch(/Stefania|Stefaniia/);
+    expect(email.text).not.toContain("désinscrire");
   });
 
-  it("subscription confirmed: the unsubscribe link", () => {
+  it("welcome: Bienvenue 🤍, the texts of the design, the booking button, signature, footer with the personal unsubscribe link", () => {
     const url = "https://massage-e9zb.vercel.app/unsubscribe?token=abc.def";
-    const email = emailTemplates.offersSubscriptionConfirmation(url, SENDER);
+    const email = emailTemplates.offersSubscriptionConfirmation(url, TEST_BRAND);
     expect(email.subject).toBe("Votre inscription aux offres est confirmée");
-    expect(email.text).toContain(`Me désinscrire : ${url}`);
-    expect(email.text).toContain("Les e-mails liés à vos rendez-vous ne sont pas concernés.");
+    expect(email.text).toContain("INSCRIPTION CONFIRMÉE\nBienvenue 🤍\n\nMerci pour votre inscription !");
+    expect(email.text).toContain("Vous faites désormais partie de nos privilégiés");
+    expect(email.text).toContain("Nous avons hâte de prendre soin de vous.");
+    expect(email.text).toContain("Réserver une séance : https://front.example.invalid/reserver");
+    expect(email.text).toContain("À très bientôt,\nVotre spécialiste, Stefaniia");
+    expect(email.text).toContain("06 12 34 56 78 · studio@example.invalid\n1 rue de l'Exemple, 75001 Paris · Mar – Dim, 10h – 19h");
+    expect(email.text).toContain(`Se désinscrire : ${url}`);
+    expect(email.html).toContain(`href="${url}" style="color:#cc7753`);
+    expect(email.html).toContain("avatar-stefaniia.jpg");
+    expect(email.html).not.toMatch(/<svg/i);
+    for (const tag of email.html.match(/<img [^>]*>/g) ?? []) {
+      expect(tag).toMatch(/ width="\d+" height="\d+" alt="[^"]+"/);
+    }
   });
 });

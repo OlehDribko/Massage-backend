@@ -1,5 +1,5 @@
 import { campaignSettings, createApplication } from "./bootstrap.js";
-import { loadConfig, type MarketingConfig } from "./config/config.js";
+import { loadConfig, type AppConfig, type EmailBrandConfig, type MarketingConfig } from "./config/config.js";
 import { createShutdownState, runHttpServer } from "./lifecycle/http-server.js";
 import { createLogger, type Logger } from "./logging/logger.js";
 import { createBrevoProvider } from "./notifications/brevo-provider.js";
@@ -8,8 +8,10 @@ import { createDispatcher, type Dispatcher } from "./notifications/dispatcher.js
 import { newWorkerId, nextWorkAt } from "./notifications/store.js";
 import { createWorker } from "./notifications/worker.js";
 import { createDatabase, type Database } from "./shared/database/database.js";
+import { brandOf } from "./shared/email/brand-config.js";
 import { createActionTokenService } from "./modules/email/tokens/action-token.service.js";
 import { createCampaignSender, type CampaignSenderRuntime } from "./modules/marketing/campaigns/campaign-sender.js";
+import { missingSendingSettings } from "./modules/marketing/campaigns/campaign.service.js";
 import { DEFAULT_BOOKING_RULES } from "./modules/schedule/booking-rules.js";
 
 /**
@@ -17,13 +19,19 @@ import { DEFAULT_BOOKING_RULES } from "./modules/schedule/booking-rules.js";
  * timer as booking emails. Only when marketing is on and the sender details
  * are configured; otherwise launches are refused and nothing is queued.
  */
-const createCampaigns = (marketing: MarketingConfig | undefined, database: Database, logger: Logger, workerId: string): CampaignSenderRuntime | undefined => {
+const createCampaigns = (
+  marketing: MarketingConfig | undefined,
+  emailBrand: EmailBrandConfig,
+  database: Database,
+  logger: Logger,
+  workerId: string,
+): CampaignSenderRuntime | undefined => {
   if (marketing === undefined) {
     return undefined;
   }
-  const settings = campaignSettings(marketing, DEFAULT_BOOKING_RULES.timeZone);
-  const { postalAddress, contact, publicApiUrl } = settings;
-  if (postalAddress === null || contact === null || publicApiUrl === null) {
+  const settings = campaignSettings(marketing, emailBrand, DEFAULT_BOOKING_RULES.timeZone);
+  const { publicApiUrl } = settings;
+  if (missingSendingSettings(settings).length > 0 || publicApiUrl === null) {
     return undefined;
   }
   return createCampaignSender({
@@ -39,10 +47,8 @@ const createCampaigns = (marketing: MarketingConfig | undefined, database: Datab
     workerId,
     config: {
       dailyLimit: settings.dailyLimit,
-      frontendUrl: settings.frontendUrl,
-      bookingUrl: settings.bookingUrl,
+      brand: settings.brand,
       publicApiUrl,
-      sender: { name: settings.senderName, postalAddress, contact },
       recipientAllowlist: settings.recipientAllowlist,
       timeZone: settings.timeZone,
     },
@@ -57,17 +63,13 @@ const createCampaigns = (marketing: MarketingConfig | undefined, database: Datab
  * next due campaign delivery, or the next Paris midnight once the daily
  * limit is used up.
  */
-const createNotifications = (
-  config: NotificationConfig,
-  marketing: MarketingConfig | undefined,
-  database: Database,
-  logger: Logger,
-): Dispatcher | undefined => {
+const createNotifications = (app: AppConfig, database: Database, logger: Logger): Dispatcher | undefined => {
+  const config: NotificationConfig = app.notifications;
   if (!config.enabled) {
     return undefined;
   }
   const workerId = newWorkerId();
-  const campaigns = createCampaigns(marketing, database, logger, workerId);
+  const campaigns = createCampaigns(app.marketing, app.emailBrand, database, logger, workerId);
   const worker = createWorker({
     prisma: database.prisma,
     provider: createBrevoProvider({
@@ -81,6 +83,7 @@ const createNotifications = (
     studioEmail: config.studioEmail,
     senderName: config.brevo.senderName,
     recipientAllowlist: config.recipientAllowlist,
+    brand: brandOf(app.emailBrand),
     tuning: DEFAULT_TUNING,
   });
   return createDispatcher({
@@ -137,7 +140,7 @@ const main = () => {
     logger,
   );
   const shutdownState = createShutdownState();
-  const notifications = createNotifications(config.notifications, config.marketing, database, logger);
+  const notifications = createNotifications(config, database, logger);
 
   logger.info(
     {

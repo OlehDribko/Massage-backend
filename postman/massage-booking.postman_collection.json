@@ -2805,6 +2805,233 @@
           }
         },
         {
+          "name": "Gift cards: ⚠️ issue and email (Idempotency-Key, real emails)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// One key per card: generated only while the variable is empty, never on a repeat.",
+                  "if (!pm.environment.get(\"giftCardIssueIdempotencyKey\")) {",
+                  "  pm.environment.set(\"giftCardIssueIdempotencyKey\", pm.variables.replaceIn(\"{{$guid}}\"));",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201 or 200\", () => pm.expect([201, 200]).to.include(pm.response.code));",
+                  "const card = [200, 201].includes(pm.response.code) ? pm.response.json().giftCard : null;",
+                  "if (card && typeof card.id === \"string\" && pm.environment.name) {",
+                  "  pm.environment.set(\"giftCardId\", card.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{giftCardIssueIdempotencyKey}}",
+                "description": "One key per card. Same key + same body = safe repeat. Clear giftCardIssueIdempotencyKey for a new card."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"amount\",\n  \"amountCents\": 12000,\n  \"serialNumber\": \"CC-TEST-0001\",\n  \"sender\": {\n    \"firstName\": \"Marie\",\n    \"lastName\": \"Dupont\",\n    \"email\": \"tester@example.invalid\"\n  },\n  \"recipient\": {\n    \"firstName\": \"Paul\",\n    \"lastName\": \"Martin\",\n    \"email\": \"tester@example.invalid\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/gift-cards",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "gift-cards"
+              ]
+            },
+            "description": "⚠️ POST /api/admin/gift-cards (issueGiftCard). **Records a card and emails it to the giver and the receiver** (on staging only to approved test addresses). Invented example: use test addresses only, edit the number. `kind: service` takes `serviceId` instead of `amountCents`. Saves `giftCardId`."
+          }
+        },
+        {
+          "name": "Gift cards: list issued (newest first)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect([200]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/gift-cards?page=1&pageSize=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "gift-cards"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "pageSize",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "GET /api/admin/gift-cards (listGiftCards). With the state of each email (pending | sent | failed)."
+          }
+        },
+        {
+          "name": "Gift cards: get issued",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Skips the request while a required variable is empty (no values are printed).",
+                  "const missing = [\"giftCardId\"].filter((name) => !pm.environment.get(name));",
+                  "if (missing.length > 0) {",
+                  "  console.warn(\"Request skipped. Empty: \" + missing.join(\", \") + \". Set giftCardId (from Gift cards: issue or list).\");",
+                  "  pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect([200]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/gift-cards/{{giftCardId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "gift-cards",
+                "{{giftCardId}}"
+              ]
+            },
+            "description": "GET /api/admin/gift-cards/{giftCardId} (getGiftCard)."
+          }
+        },
+        {
+          "name": "Gift cards: ⚠️ resend (Idempotency-Key, real emails)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Skips the request while a required variable is empty (no values are printed).",
+                  "const missing = [\"giftCardId\"].filter((name) => !pm.environment.get(name));",
+                  "if (missing.length > 0) {",
+                  "  console.warn(\"Request skipped. Empty: \" + missing.join(\", \") + \". Set giftCardId (from Gift cards: issue or list).\");",
+                  "  pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A new key for every resend the admin decides on; a repeat of the same request keeps it.",
+                  "if (!pm.environment.get(\"giftCardResendIdempotencyKey\")) {",
+                  "  pm.environment.set(\"giftCardResendIdempotencyKey\", pm.variables.replaceIn(\"{{$guid}}\"));",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect([200]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{giftCardResendIdempotencyKey}}",
+                "description": "Clear giftCardResendIdempotencyKey for a new resend."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"recipient\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/gift-cards/{{giftCardId}}/resend",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "gift-cards",
+                "{{giftCardId}}",
+                "resend"
+              ]
+            },
+            "description": "⚠️ POST /api/admin/gift-cards/{giftCardId}/resend (resendGiftCard). **Emails the card again** (sender | recipient | both)."
+          }
+        },
+        {
           "name": "Services with sales (regular prices)",
           "event": [
             {
@@ -3945,7 +4172,7 @@
                 "test"
               ]
             },
-            "description": "⚠️ POST /api/admin/marketing-campaigns/{campaignId}/test (sendCampaignTest). **Sends a real email to the calling admin's own address** (on staging only if it is an approved test address). Needs MARKETING_SENDER_ADDRESS, MARKETING_SENDER_CONTACT and PUBLIC_API_URL on the server (otherwise 409).",
+            "description": "⚠️ POST /api/admin/marketing-campaigns/{campaignId}/test (sendCampaignTest). **Sends a real email to the calling admin's own address** (on staging only if it is an approved test address). Needs STUDIO_PHONE, STUDIO_EMAIL, STUDIO_ADDRESS and PUBLIC_API_URL on the server (otherwise 409).",
             "auth": {
               "type": "bearer",
               "bearer": [

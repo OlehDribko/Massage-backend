@@ -57,6 +57,10 @@
       "description": "Services with their regular prices and seasonal sales (verified administrator)"
     },
     {
+      "name": "Admin: gift cards",
+      "description": "Gift cards sold outside the site, emailed to the giver and the receiver (verified administrator)"
+    },
+    {
       "name": "Admin: offers emails",
       "description": "Seasonal offers emails to confirmed subscribers (verified administrator; marketing enabled)"
     }
@@ -6195,6 +6199,1215 @@
         }
       }
     },
+    "/api/admin/gift-cards": {
+      "post": {
+        "operationId": "issueGiftCard",
+        "tags": [
+          "Admin: gift cards"
+        ],
+        "summary": "Issue a gift card and email it",
+        "description": "A card sold outside the site (no payment, no code here). `kind: \"service\"` with `serviceId` (a bookable service = massage + duration; its name and duration are kept on the card; unknown or archived: `404 SERVICE_NOT_FOUND`) or `kind: \"amount\"` with `amountCents` (> 0, whole cents). `serialNumber`: 1–40 letters, digits, `-`, `/` or spaces, trimmed, unique regardless of case (`409 GIFT_CARD_SERIAL_TAKEN`). `sender` and `recipient`: first and last name (1–80), email. `issuedOn` (Paris date, default today); `validUntil` (default `issuedOn` + 6 calendar months, the last day of the month when that day does not exist; not before `issuedOn`). Optional `giftCardRequestId` (an existing request). The emails (giver and receiver; only the receiver's when both addresses are the same) are queued in the outbox in the same transaction and sent by the notifications worker; in a test environment only to approved test addresses. Requires `Idempotency-Key`: a repeat returns the card (`200`, `Idempotent-Replayed: true`) and queues nothing; the same key with another body is `422 IDEMPOTENCY_KEY_REUSED`. Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "8–128 characters [A-Za-z0-9_-]; one per card to issue. Repeat it to retry safely.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,128}$"
+            },
+            "example": "7e8f9a0b-1c2d-4e3f-8a4b-5c6d7e8f9a0b"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "service"
+                      },
+                      "serviceId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "serialNumber": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40,
+                        "pattern": "^[\\p{L}\\p{N}/ -]+$"
+                      },
+                      "sender": {
+                        "type": "object",
+                        "properties": {
+                          "firstName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "lastName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "email": {
+                            "type": "string",
+                            "maxLength": 254
+                          }
+                        },
+                        "required": [
+                          "firstName",
+                          "lastName",
+                          "email"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "recipient": {
+                        "type": "object",
+                        "properties": {
+                          "firstName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "lastName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "email": {
+                            "type": "string",
+                            "maxLength": 254
+                          }
+                        },
+                        "required": [
+                          "firstName",
+                          "lastName",
+                          "email"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "issuedOn": {
+                        "type": "string"
+                      },
+                      "validUntil": {
+                        "type": "string"
+                      },
+                      "giftCardRequestId": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "serviceId",
+                      "serialNumber",
+                      "sender",
+                      "recipient"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "amount"
+                      },
+                      "amountCents": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000000
+                      },
+                      "serialNumber": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40,
+                        "pattern": "^[\\p{L}\\p{N}/ -]+$"
+                      },
+                      "sender": {
+                        "type": "object",
+                        "properties": {
+                          "firstName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "lastName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "email": {
+                            "type": "string",
+                            "maxLength": 254
+                          }
+                        },
+                        "required": [
+                          "firstName",
+                          "lastName",
+                          "email"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "recipient": {
+                        "type": "object",
+                        "properties": {
+                          "firstName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "lastName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "email": {
+                            "type": "string",
+                            "maxLength": 254
+                          }
+                        },
+                        "required": [
+                          "firstName",
+                          "lastName",
+                          "email"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "issuedOn": {
+                        "type": "string"
+                      },
+                      "validUntil": {
+                        "type": "string"
+                      },
+                      "giftCardRequestId": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "amountCents",
+                      "serialNumber",
+                      "sender",
+                      "recipient"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "example": {
+                "kind": "service",
+                "serviceId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                "serialNumber": "CC-2026-0004",
+                "sender": {
+                  "firstName": "Marie",
+                  "lastName": "Dupont",
+                  "email": "marie@example.invalid"
+                },
+                "recipient": {
+                  "firstName": "Paul",
+                  "lastName": "Martin",
+                  "email": "paul@example.invalid"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Repeat of an earlier request with the same key",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "true",
+                "schema": {
+                  "type": "string",
+                  "const": "true"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiftCardResult"
+                },
+                "example": {
+                  "giftCard": {
+                    "id": "8d9e0f1a-2b3c-4d4e-9f5a-6b7c8d9e0f1a",
+                    "serialNumber": "CC-2026-0004",
+                    "kind": "service",
+                    "service": {
+                      "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                      "name": "Massage example",
+                      "durationMinutes": 60
+                    },
+                    "amountCents": null,
+                    "sender": {
+                      "firstName": "Marie",
+                      "lastName": "Dupont",
+                      "email": "marie@example.invalid"
+                    },
+                    "recipient": {
+                      "firstName": "Paul",
+                      "lastName": "Martin",
+                      "email": "paul@example.invalid"
+                    },
+                    "issuedOn": "2026-12-02",
+                    "validUntil": "2027-06-02",
+                    "giftCardRequestId": null,
+                    "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "createdAt": "2026-12-02T09:00:00.000Z",
+                    "emails": {
+                      "sender": {
+                        "status": "sent",
+                        "reason": null,
+                        "requestedAt": "2026-12-02T09:00:00.000Z"
+                      },
+                      "recipient": {
+                        "status": "pending",
+                        "reason": null,
+                        "requestedAt": "2026-12-02T09:00:00.000Z"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Issued; emails queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiftCardResult"
+                },
+                "example": {
+                  "giftCard": {
+                    "id": "8d9e0f1a-2b3c-4d4e-9f5a-6b7c8d9e0f1a",
+                    "serialNumber": "CC-2026-0004",
+                    "kind": "service",
+                    "service": {
+                      "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                      "name": "Massage example",
+                      "durationMinutes": 60
+                    },
+                    "amountCents": null,
+                    "sender": {
+                      "firstName": "Marie",
+                      "lastName": "Dupont",
+                      "email": "marie@example.invalid"
+                    },
+                    "recipient": {
+                      "firstName": "Paul",
+                      "lastName": "Martin",
+                      "email": "paul@example.invalid"
+                    },
+                    "issuedOn": "2026-12-02",
+                    "validUntil": "2027-06-02",
+                    "giftCardRequestId": null,
+                    "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "createdAt": "2026-12-02T09:00:00.000Z",
+                    "emails": {
+                      "sender": {
+                        "status": "pending",
+                        "reason": null,
+                        "requestedAt": "2026-12-02T09:00:00.000Z"
+                      },
+                      "recipient": {
+                        "status": "pending",
+                        "reason": null,
+                        "requestedAt": "2026-12-02T09:00:00.000Z"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "VALIDATION_FAILED": {
+                    "value": {
+                      "message": "Validation failed",
+                      "code": "VALIDATION_FAILED",
+                      "errors": [
+                        {
+                          "field": [
+                            "serialNumber"
+                          ],
+                          "message": "Invalid input"
+                        }
+                      ]
+                    }
+                  },
+                  "IDEMPOTENCY_KEY_REQUIRED": {
+                    "value": {
+                      "message": "Idempotency-Key header is required",
+                      "code": "IDEMPOTENCY_KEY_REQUIRED"
+                    }
+                  },
+                  "INVALID_JSON": {
+                    "value": {
+                      "message": "Malformed JSON request body",
+                      "code": "INVALID_JSON"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or archived service",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "SERVICE_NOT_FOUND": {
+                    "value": {
+                      "message": "Service not found",
+                      "code": "SERVICE_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Number already used",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "GIFT_CARD_SERIAL_TAKEN": {
+                    "value": {
+                      "message": "This gift card number is already used",
+                      "code": "GIFT_CARD_SERIAL_TAKEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Key reused for another request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "IDEMPOTENCY_KEY_REUSED": {
+                    "value": {
+                      "message": "This Idempotency-Key was already used for a different request",
+                      "code": "IDEMPOTENCY_KEY_REUSED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Firebase cannot be reached to verify the token",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listGiftCards",
+        "tags": [
+          "Admin: gift cards"
+        ],
+        "summary": "Issued gift cards, newest first",
+        "description": "Paginated like gift card requests (`page` from 1, `pageSize` 1–100, default 20). Each card with the state of its latest email per recipient. Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Page, from 1 (default 1)",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "example": "1"
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "description": "1–100 (default 20)",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "example": "20"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cards",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiftCardList"
+                },
+                "example": {
+                  "page": 1,
+                  "pageSize": 20,
+                  "total": 1,
+                  "giftCards": [
+                    {
+                      "id": "8d9e0f1a-2b3c-4d4e-9f5a-6b7c8d9e0f1a",
+                      "serialNumber": "CC-2026-0004",
+                      "kind": "service",
+                      "service": {
+                        "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                        "name": "Massage example",
+                        "durationMinutes": 60
+                      },
+                      "amountCents": null,
+                      "sender": {
+                        "firstName": "Marie",
+                        "lastName": "Dupont",
+                        "email": "marie@example.invalid"
+                      },
+                      "recipient": {
+                        "firstName": "Paul",
+                        "lastName": "Martin",
+                        "email": "paul@example.invalid"
+                      },
+                      "issuedOn": "2026-12-02",
+                      "validUntil": "2027-06-02",
+                      "giftCardRequestId": null,
+                      "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                      "createdAt": "2026-12-02T09:00:00.000Z",
+                      "emails": {
+                        "sender": {
+                          "status": "sent",
+                          "reason": null,
+                          "requestedAt": "2026-12-02T09:00:00.000Z"
+                        },
+                        "recipient": {
+                          "status": "pending",
+                          "reason": null,
+                          "requestedAt": "2026-12-02T09:00:00.000Z"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "VALIDATION_FAILED": {
+                    "value": {
+                      "message": "Validation failed",
+                      "code": "VALIDATION_FAILED",
+                      "errors": [
+                        {
+                          "field": [
+                            "pageSize"
+                          ],
+                          "message": "Invalid input"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Firebase cannot be reached to verify the token",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/gift-cards/{giftCardId}": {
+      "get": {
+        "operationId": "getGiftCard",
+        "tags": [
+          "Admin: gift cards"
+        ],
+        "summary": "One issued gift card",
+        "description": "Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "giftCardId",
+            "in": "path",
+            "required": true,
+            "description": "Gift card id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "example": "8d9e0f1a-2b3c-4d4e-9f5a-6b7c8d9e0f1a"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiftCardResult"
+                },
+                "example": {
+                  "giftCard": {
+                    "id": "8d9e0f1a-2b3c-4d4e-9f5a-6b7c8d9e0f1a",
+                    "serialNumber": "CC-2026-0004",
+                    "kind": "service",
+                    "service": {
+                      "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                      "name": "Massage example",
+                      "durationMinutes": 60
+                    },
+                    "amountCents": null,
+                    "sender": {
+                      "firstName": "Marie",
+                      "lastName": "Dupont",
+                      "email": "marie@example.invalid"
+                    },
+                    "recipient": {
+                      "firstName": "Paul",
+                      "lastName": "Martin",
+                      "email": "paul@example.invalid"
+                    },
+                    "issuedOn": "2026-12-02",
+                    "validUntil": "2027-06-02",
+                    "giftCardRequestId": null,
+                    "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "createdAt": "2026-12-02T09:00:00.000Z",
+                    "emails": {
+                      "sender": {
+                        "status": "sent",
+                        "reason": null,
+                        "requestedAt": "2026-12-02T09:00:00.000Z"
+                      },
+                      "recipient": {
+                        "status": "pending",
+                        "reason": null,
+                        "requestedAt": "2026-12-02T09:00:00.000Z"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "GIFT_CARD_NOT_FOUND": {
+                    "value": {
+                      "message": "Gift card not found",
+                      "code": "GIFT_CARD_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Firebase cannot be reached to verify the token",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/gift-cards/{giftCardId}/resend": {
+      "post": {
+        "operationId": "resendGiftCard",
+        "tags": [
+          "Admin: gift cards"
+        ],
+        "summary": "Email the card again",
+        "description": "`to`: `sender`, `recipient` or `both`. When both addresses are the same only the receiver's email is sent. Queued in the outbox like at issue. Requires `Idempotency-Key`: a repeat queues nothing (`changed: false`, `Idempotent-Replayed: true`). Verified administrator only.",
+        "security": [
+          {
+            "firebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "giftCardId",
+            "in": "path",
+            "required": true,
+            "description": "Gift card id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "example": "8d9e0f1a-2b3c-4d4e-9f5a-6b7c8d9e0f1a"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "8–128 characters [A-Za-z0-9_-]; one per resend. Repeat it to retry safely.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,128}$"
+            },
+            "example": "7e8f9a0b-1c2d-4e3f-8a4b-5c6d7e8f9a0b"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "enum": [
+                      "sender",
+                      "recipient",
+                      "both"
+                    ]
+                  }
+                },
+                "required": [
+                  "to"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "to": "recipient"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Queued (or a repeat)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiftCardResendResult"
+                },
+                "example": {
+                  "giftCard": {
+                    "id": "8d9e0f1a-2b3c-4d4e-9f5a-6b7c8d9e0f1a",
+                    "serialNumber": "CC-2026-0004",
+                    "kind": "service",
+                    "service": {
+                      "id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+                      "name": "Massage example",
+                      "durationMinutes": 60
+                    },
+                    "amountCents": null,
+                    "sender": {
+                      "firstName": "Marie",
+                      "lastName": "Dupont",
+                      "email": "marie@example.invalid"
+                    },
+                    "recipient": {
+                      "firstName": "Paul",
+                      "lastName": "Martin",
+                      "email": "paul@example.invalid"
+                    },
+                    "issuedOn": "2026-12-02",
+                    "validUntil": "2027-06-02",
+                    "giftCardRequestId": null,
+                    "createdByProfileId": "2e3f4051-6b7c-4d8e-9fa0-1b2c3d4e5f60",
+                    "createdAt": "2026-12-02T09:00:00.000Z",
+                    "emails": {
+                      "sender": {
+                        "status": "sent",
+                        "reason": null,
+                        "requestedAt": "2026-12-02T09:00:00.000Z"
+                      },
+                      "recipient": {
+                        "status": "pending",
+                        "reason": null,
+                        "requestedAt": "2026-12-02T09:00:00.000Z"
+                      }
+                    }
+                  },
+                  "changed": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "VALIDATION_FAILED": {
+                    "value": {
+                      "message": "Validation failed",
+                      "code": "VALIDATION_FAILED",
+                      "errors": [
+                        {
+                          "field": [
+                            "to"
+                          ],
+                          "message": "Invalid input"
+                        }
+                      ]
+                    }
+                  },
+                  "INVALID_JSON": {
+                    "value": {
+                      "message": "Malformed JSON request body",
+                      "code": "INVALID_JSON"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No, invalid, expired or revoked ID token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "message": "Authentication required",
+                      "code": "AUTH_REQUIRED"
+                    }
+                  },
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "message": "Invalid ID token",
+                      "code": "INVALID_TOKEN"
+                    }
+                  },
+                  "TOKEN_EXPIRED": {
+                    "value": {
+                      "message": "ID token expired; refresh it and retry",
+                      "code": "TOKEN_EXPIRED"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "message": "Session revoked; sign in again",
+                      "code": "SESSION_REVOKED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ACCOUNT_DISABLED": {
+                    "value": {
+                      "message": "Account disabled",
+                      "code": "ACCOUNT_DISABLED"
+                    }
+                  },
+                  "ACCOUNT_DELETED": {
+                    "value": {
+                      "message": "This account has been deleted; sign out",
+                      "code": "ACCOUNT_DELETED"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "message": "Forbidden",
+                      "code": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "GIFT_CARD_NOT_FOUND": {
+                    "value": {
+                      "message": "Gift card not found",
+                      "code": "GIFT_CARD_NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Key reused for another request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "IDEMPOTENCY_KEY_REUSED": {
+                    "value": {
+                      "message": "This Idempotency-Key was already used for a different request",
+                      "code": "IDEMPOTENCY_KEY_REUSED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Firebase cannot be reached to verify the token",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying (same as retryAfterSeconds)",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "AUTH_UNAVAILABLE": {
+                    "value": {
+                      "message": "Authentication is temporarily unavailable; retry later",
+                      "code": "AUTH_UNAVAILABLE",
+                      "retryAfterSeconds": 5
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/marketing-campaigns": {
       "get": {
         "operationId": "listCampaigns",
@@ -6384,6 +7597,17 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000
+                  },
+                  "offerTitle": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 80
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "saleIds": {
                     "minItems": 1,
@@ -6820,6 +8044,17 @@
                     "minLength": 1,
                     "maxLength": 2000
                   },
+                  "offerTitle": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 80
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "saleIds": {
                     "minItems": 1,
                     "maxItems": 30,
@@ -7059,7 +8294,7 @@
           "Admin: offers emails"
         ],
         "summary": "The email as subscribers would get it now",
-        "description": "Rendered HTML and text, the List-Unsubscribe headers and the offers shown (the linked sales that have not ended). The unsubscribe link is a placeholder that changes nothing; missing sender settings show as `[MARKETING_SENDER_ADDRESS]` etc. Verified administrator only.",
+        "description": "Rendered HTML and text, the List-Unsubscribe headers and the offers shown (the linked sales that have not ended). The unsubscribe link is a placeholder that changes nothing; missing studio settings show as `[STUDIO_ADDRESS]` etc. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -7233,7 +8468,7 @@
           "Admin: offers emails"
         ],
         "summary": "Send a test email to the admin's own address",
-        "description": "The email as it is now, subject prefixed `[Test]`, to the calling admin's email only, right away (outside the queue and the daily limit); its unsubscribe link changes nothing. Any status. In a test environment only to approved test addresses (`403 TEST_RECIPIENT_NOT_ALLOWED`). Needs the sender settings (`409 CAMPAIGN_SENDER_DETAILS_MISSING` with `missingSettings`). `502 CAMPAIGN_TEST_NOT_SENT` when the provider did not accept it. Verified administrator only.",
+        "description": "The email as it is now, subject prefixed `[Test]`, to the calling admin's email only, right away (outside the queue and the daily limit); its unsubscribe link changes nothing. Any status. In a test environment only to approved test addresses (`403 TEST_RECIPIENT_NOT_ALLOWED`). Needs the studio settings STUDIO_PHONE, STUDIO_EMAIL, STUDIO_ADDRESS and PUBLIC_API_URL (`409 CAMPAIGN_SENDER_DETAILS_MISSING` with `missingSettings`). `502 CAMPAIGN_TEST_NOT_SENT` when the provider did not accept it. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -7615,7 +8850,7 @@
                       "message": "Campaign emails are not configured on this server",
                       "code": "CAMPAIGN_SENDER_DETAILS_MISSING",
                       "missingSettings": [
-                        "MARKETING_SENDER_ADDRESS"
+                        "STUDIO_ADDRESS"
                       ]
                     }
                   },
@@ -11645,7 +12880,7 @@
             ]
           },
           "missingSettings": {
-            "description": "CAMPAIGN_SENDER_DETAILS_MISSING: server settings to set (MARKETING_SENDER_ADDRESS, MARKETING_SENDER_CONTACT, PUBLIC_API_URL)",
+            "description": "CAMPAIGN_SENDER_DETAILS_MISSING: server settings to set (STUDIO_PHONE, STUDIO_EMAIL, STUDIO_ADDRESS, PUBLIC_API_URL)",
             "type": "array",
             "items": {
               "type": "string"
@@ -14266,6 +15501,13 @@
           "serviceName": {
             "type": "string"
           },
+          "serviceDescription": {
+            "description": "The service's client-facing description (catalogue), shortened in the email; null when none",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "durationMinutes": {
             "type": "integer"
           },
@@ -14316,6 +15558,7 @@
           "saleId",
           "serviceId",
           "serviceName",
+          "serviceDescription",
           "durationMinutes",
           "regularPriceCents",
           "salePriceCents",
@@ -14340,6 +15583,13 @@
           "intro": {
             "type": "string",
             "description": "Introduction (the admin's text, 1–2000 characters; blank lines separate paragraphs)"
+          },
+          "offerTitle": {
+            "description": "Title of the offer card (up to 80 characters, e.g. the massage or its category); null: \"Offre de saison\"",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "type": "string",
@@ -14461,6 +15711,7 @@
           "id",
           "subject",
           "intro",
+          "offerTitle",
           "status",
           "saleIds",
           "offers",
@@ -14548,6 +15799,320 @@
           "text",
           "headers",
           "offers"
+        ],
+        "additionalProperties": false
+      },
+      "GiftCard": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "serialNumber": {
+            "type": "string",
+            "description": "As typed by the admin (trimmed); unique regardless of case"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "service",
+              "amount"
+            ]
+          },
+          "service": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "durationMinutes": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "durationMinutes"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "service cards: the service at issue (snapshot); null for amount cards"
+          },
+          "amountCents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Integer euro cents"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "amount cards: integer euro cents; null for service cards"
+          },
+          "sender": {
+            "type": "object",
+            "properties": {
+              "firstName": {
+                "type": "string"
+              },
+              "lastName": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "firstName",
+              "lastName",
+              "email"
+            ],
+            "additionalProperties": false,
+            "description": "Who gives the card"
+          },
+          "recipient": {
+            "type": "object",
+            "properties": {
+              "firstName": {
+                "type": "string"
+              },
+              "lastName": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "firstName",
+              "lastName",
+              "email"
+            ],
+            "additionalProperties": false,
+            "description": "Who receives it"
+          },
+          "issuedOn": {
+            "type": "string",
+            "format": "date",
+            "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+            "examples": [
+              "2027-03-02"
+            ]
+          },
+          "validUntil": {
+            "type": "string",
+            "format": "date",
+            "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+            "examples": [
+              "2027-03-02"
+            ]
+          },
+          "giftCardRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The client's request this card answers, if any"
+          },
+          "createdByProfileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Moment in UTC, ISO 8601 with Z",
+            "examples": [
+              "2027-03-02T08:00:00.000Z"
+            ]
+          },
+          "emails": {
+            "type": "object",
+            "properties": {
+              "sender": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "pending",
+                          "sent",
+                          "failed"
+                        ],
+                        "description": "pending: queued or retried (also while emails are off on the server); sent: accepted by the provider (not delivered); failed: not sent"
+                      },
+                      "reason": {
+                        "description": "Fixed code when failed (e.g. recipient_not_allowed in a test environment, attempts_exhausted); otherwise null",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "requestedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When this email was requested (issue or the last resend)",
+                        "examples": [
+                          "2027-03-02T08:00:00.000Z"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "reason",
+                      "requestedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The giver's latest email; null when the giver gets none (same address as the receiver)"
+              },
+              "recipient": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "pending",
+                          "sent",
+                          "failed"
+                        ],
+                        "description": "pending: queued or retried (also while emails are off on the server); sent: accepted by the provider (not delivered); failed: not sent"
+                      },
+                      "reason": {
+                        "description": "Fixed code when failed (e.g. recipient_not_allowed in a test environment, attempts_exhausted); otherwise null",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "requestedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When this email was requested (issue or the last resend)",
+                        "examples": [
+                          "2027-03-02T08:00:00.000Z"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "reason",
+                      "requestedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The receiver's latest email"
+              }
+            },
+            "required": [
+              "sender",
+              "recipient"
+            ],
+            "additionalProperties": false,
+            "description": "State of the latest email of each recipient"
+          }
+        },
+        "required": [
+          "id",
+          "serialNumber",
+          "kind",
+          "service",
+          "amountCents",
+          "sender",
+          "recipient",
+          "issuedOn",
+          "validUntil",
+          "giftCardRequestId",
+          "createdByProfileId",
+          "createdAt",
+          "emails"
+        ],
+        "additionalProperties": false
+      },
+      "GiftCardResult": {
+        "type": "object",
+        "properties": {
+          "giftCard": {
+            "$ref": "#/components/schemas/GiftCard"
+          }
+        },
+        "required": [
+          "giftCard"
+        ],
+        "additionalProperties": false
+      },
+      "GiftCardResendResult": {
+        "type": "object",
+        "properties": {
+          "giftCard": {
+            "$ref": "#/components/schemas/GiftCard"
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "false: a repeat of an earlier request, nothing queued"
+          }
+        },
+        "required": [
+          "giftCard",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "GiftCardList": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer"
+          },
+          "pageSize": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "giftCards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GiftCard"
+            },
+            "description": "Newest first"
+          }
+        },
+        "required": [
+          "page",
+          "pageSize",
+          "total",
+          "giftCards"
         ],
         "additionalProperties": false
       },

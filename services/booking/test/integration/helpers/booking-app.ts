@@ -136,7 +136,7 @@ export const createUsers = async (stack: BookingStack) => {
 export const resetCalendar = async (db: PostgresContainer): Promise<void> => {
   await db.query(
     "admin",
-    `TRUNCATE "NotificationDelivery", "NotificationEvent", "OutboxEvent", "GiftCardRequestStatusChange", "GiftCardRequest", "BookingTimeChange", "Booking", "MarketingCampaignDelivery", "MarketingCampaignSale", "MarketingCampaign", "ServiceSaleRequest", "ServiceSale", "Service", "ScheduleBlockRequest", "ScheduleBlock", "ScheduleExceptionInterval", "ScheduleException", "ScheduleClosure", "WeeklyScheduleInterval"`,
+    `TRUNCATE "NotificationDelivery", "NotificationEvent", "OutboxEvent", "GiftCardWriteRequest", "GiftCard", "GiftCardRequestStatusChange", "GiftCardRequest", "BookingTimeChange", "Booking", "MarketingCampaignDelivery", "MarketingCampaignSale", "MarketingCampaign", "ServiceSaleRequest", "ServiceSale", "Service", "ScheduleBlockRequest", "ScheduleBlock", "ScheduleExceptionInterval", "ScheduleException", "ScheduleClosure", "WeeklyScheduleInterval"`,
   );
 };
 

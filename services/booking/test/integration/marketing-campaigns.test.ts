@@ -21,8 +21,9 @@ const ENV = {
   EMAIL_FROM_EMAIL: "studio@example.invalid",
   ACTION_TOKEN_SECRET: SECRET,
   FRONTEND_URL: "https://front.example.invalid",
-  MARKETING_SENDER_ADDRESS: "1 rue de l'Exemple, 75001 Paris",
-  MARKETING_SENDER_CONTACT: "01 23 45 67 89 · studio@example.invalid",
+  STUDIO_PHONE: "06 12 34 56 78",
+  STUDIO_EMAIL: "contact@example.invalid",
+  STUDIO_ADDRESS: "1 rue de l'Exemple, 75001 Paris",
   PUBLIC_API_URL: "https://api.example.invalid",
 };
 
@@ -45,10 +46,12 @@ let fake = createFakeEmailProvider({ now });
 
 const senderConfig = (dailyLimit: number): CampaignSendingConfig => ({
   dailyLimit,
-  frontendUrl: ENV.FRONTEND_URL,
-  bookingUrl: ENV.FRONTEND_URL,
+  brand: {
+    frontendUrl: ENV.FRONTEND_URL,
+    assetsUrl: `${ENV.FRONTEND_URL}/email`,
+    studio: { phone: ENV.STUDIO_PHONE, email: ENV.STUDIO_EMAIL, address: ENV.STUDIO_ADDRESS, hours: "Mar – Dim, 10h – 19h" },
+  },
   publicApiUrl: ENV.PUBLIC_API_URL,
-  sender: { name: ENV.EMAIL_FROM_NAME, postalAddress: ENV.MARKETING_SENDER_ADDRESS, contact: ENV.MARKETING_SENDER_CONTACT },
   recipientAllowlist: null,
   timeZone: "Europe/Paris",
 });
@@ -154,22 +157,24 @@ describe("drafts, preview and the test email", () => {
     const twoLines = await request(stack.app).post(api).set(asAdmin()).send({ subject: "a\nb", intro: "y", saleIds: [sale] });
     expect(twoLines.status).toBe(400);
 
-    const changed = await request(stack.app).patch(`${api}/${draft.id}`).set(asAdmin()).send({ saleIds: [sale, other] });
+    const changed = await request(stack.app).patch(`${api}/${draft.id}`).set(asAdmin()).send({ saleIds: [sale, other], offerTitle: "Massages de saison" });
     expect(campaignOf(changed).offers.map((offer) => offer.saleId)).toEqual([sale, other]);
+    expect(changed.body).toMatchObject({ campaign: { offerTitle: "Massages de saison" } });
+    expect((await request(stack.app).patch(`${api}/${draft.id}`).set(asAdmin()).send({ offerTitle: "x".repeat(81) })).status).toBe(400);
 
     const preview = await request(stack.app).get(`${api}/${draft.id}/preview`).set(asAdmin()).expect(200);
     const body = z.object({ subject: z.string(), html: z.string(), text: z.string(), headers: z.record(z.string(), z.string()) }).parse(preview.body);
     expect(body.subject).toBe("Les offres de mars");
     expect(body.html).toContain("Offre de saison");
-    expect(body.html).toContain("<s>85,00 €</s>");
-    expect(body.html).toContain("69,00 €");
-    expect(body.text).toContain("Tuina · 60 min");
-    expect(body.text).toContain("69,00 € au lieu de 85,00 €");
-    expect(body.text).toContain("du 3 mars au 15 mars 2027");
-    expect(body.text).toContain("du 10 mars au 12 mars 2027");
-    expect(body.text).toContain("Réserver : https://front.example.invalid");
+    expect(body.text).toContain("Massages de saison");
+    expect(body.html).toContain("1 h : 69 € au lieu de 85 €");
+    // Two massages: the list by massage; the span of both periods.
+    expect(body.text).toContain("Tuina\n  1 h : 69 € au lieu de 85 €\nShiatsu\n  1 h 30 : 75 € au lieu de 90 €");
+    expect(body.text).toContain("OFFRE DE SAISON • DU 3 AU 15 MARS 2027 • OFFRE DE SAISON");
+    expect(body.text).toContain("Bonjour, une offre rien que pour vous.");
+    expect(body.text).toContain("Profiter de l’offre : https://front.example.invalid/reserver#sec-promotions");
     expect(body.text).toContain("Se désinscrire : https://front.example.invalid/unsubscribe?token=");
-    expect(body.text).toContain("1 rue de l'Exemple, 75001 Paris");
+    expect(body.text).toContain("1 rue de l'Exemple, 75001 Paris · Mar – Dim, 10h – 19h");
     expect(body.headers).toMatchObject({ "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
     expect(body.headers["List-Unsubscribe"]).toMatch(/^<https:\/\/api\.example\.invalid\/api\/marketing\/subscriptions\/unsubscribe\/one-click\?token=.+>$/);
   });
@@ -261,6 +266,21 @@ describe("the queue", () => {
     expect((await request(stack.app).post("/api/marketing/subscriptions/unsubscribe/one-click?token=nope").send()).status).toBe(400);
   });
 
+  it("greets by the first name of a profile with this verified address and a name", async () => {
+    await stack.db.query(
+      "admin",
+      `INSERT INTO "MarketingSubscription" (id, email, subscribed, "consentGivenAt", "consentSource", "consentTextVersion", "updatedAt")
+       VALUES (gen_random_uuid(), 'anna@example.invalid', true, now(), 'subscription_form', 'v1', now())`,
+    );
+    await subscribe(1);
+    const draft = await createCampaign([await createSale(tuina, "2027-03-01", "2027-03-15")]);
+    await launch(draft.id).expect(200);
+    await sender().tick();
+    const byAddress = new Map(fake.sent.map((email) => [email.to, email.text]));
+    expect(byAddress.get("anna@example.invalid")).toContain("Bonjour Anna, une offre rien que pour vous.");
+    expect(byAddress.get("sub-0@example.invalid")).toContain("Bonjour, une offre rien que pour vous.");
+  });
+
   it("skips those who unsubscribed after the launch", async () => {
     await subscribe(3);
     const draft = await createCampaign([await createSale(tuina, "2027-03-01", "2027-03-15")]);
@@ -300,7 +320,8 @@ describe("the queue", () => {
     setNow(paris("2027-03-02", "08:00"));
     await request(stack.app).post(`/api/admin/service-sales/${second}/end`).set(asAdmin()).send().expect(200);
     await worker.tick();
-    expect(fake.sent[1]?.text).toContain("Tuina");
+    // Only the Tuina sale is left: one massage, its price row.
+    expect(fake.sent[1]?.text).toContain("1 h : 69 € au lieu de 85 €");
     expect(fake.sent[1]?.text).not.toContain("Shiatsu");
 
     // Day 3: the Tuina sale is cancelled too: nothing left to offer.

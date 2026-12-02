@@ -3,7 +3,8 @@ import type { MarketingCampaign, Prisma, PrismaClient, UserProfile } from "../..
 import type { EmailProvider } from "../../../notifications/provider.js";
 import { AppError } from "../../../shared/errors/app-error.js";
 import type { ActionTokenService } from "../../email/tokens/action-token.service.js";
-import { liveOffers, renderCampaignEmail, unsubscribeLinks, type CampaignOffer, type CampaignSender } from "./campaign-email.js";
+import type { Brand } from "../../../shared/email/brand-layout.js";
+import { firstNameOf, liveOffers, renderCampaignEmail, unsubscribeLinks, type CampaignOffer } from "./campaign-email.js";
 import { usedToday } from "./campaign-sender.js";
 import type { CreateCampaignRequest, UpdateCampaignRequest } from "./campaign.schema.js";
 
@@ -25,11 +26,8 @@ export type CampaignWithDetails = {
 /** What sending needs beyond marketing: missing pieces make test emails and launches 409. */
 export type CampaignSendingSettings = {
   dailyLimit: number;
-  frontendUrl: string;
-  bookingUrl: string;
-  senderName: string;
-  postalAddress: string | null;
-  contact: string | null;
+  /** Layout of the email: images, buttons, the studio's footer (STUDIO_*). */
+  brand: Brand;
   publicApiUrl: string | null;
   recipientAllowlist: ReadonlySet<string> | null;
   timeZone: string;
@@ -46,21 +44,24 @@ const notDraft = (campaign: MarketingCampaign) =>
     details: { campaignStatus: campaign.status },
   });
 
-/** The sender details every campaign email needs, or the names of those missing. */
-const senderOf = (settings: CampaignSendingSettings): { ok: true; sender: CampaignSender; publicApiUrl: string } | { ok: false; missing: string[] } => {
-  const missing = [
-    ...(settings.postalAddress === null ? ["MARKETING_SENDER_ADDRESS"] : []),
-    ...(settings.contact === null ? ["MARKETING_SENDER_CONTACT"] : []),
-    ...(settings.publicApiUrl === null ? ["PUBLIC_API_URL"] : []),
-  ];
-  if (settings.postalAddress === null || settings.contact === null || settings.publicApiUrl === null) {
+/**
+ * What every campaign email needs beyond marketing: the studio's phone,
+ * email and address (footer, required in marketing emails) and the public
+ * API origin (one-click unsubscribe). The names of those missing otherwise.
+ */
+export const missingSendingSettings = (settings: { brand: Brand; publicApiUrl: string | null }): string[] => [
+  ...(settings.brand.studio.phone === null ? ["STUDIO_PHONE"] : []),
+  ...(settings.brand.studio.email === null ? ["STUDIO_EMAIL"] : []),
+  ...(settings.brand.studio.address === null ? ["STUDIO_ADDRESS"] : []),
+  ...(settings.publicApiUrl === null ? ["PUBLIC_API_URL"] : []),
+];
+
+const senderOf = (settings: CampaignSendingSettings): { ok: true; publicApiUrl: string } | { ok: false; missing: string[] } => {
+  const missing = missingSendingSettings(settings);
+  if (missing.length > 0 || settings.publicApiUrl === null) {
     return { ok: false, missing };
   }
-  return {
-    ok: true,
-    sender: { name: settings.senderName, postalAddress: settings.postalAddress, contact: settings.contact },
-    publicApiUrl: settings.publicApiUrl,
-  };
+  return { ok: true, publicApiUrl: settings.publicApiUrl };
 };
 
 const senderDetailsMissing = (missing: string[]) =>
@@ -172,7 +173,14 @@ export const createCampaignService = ({
       await checkSales(tx, request.saleIds);
       const current = now();
       const campaign = await tx.marketingCampaign.create({
-        data: { subject: request.subject, intro: request.intro, createdByProfileId: admin.id, createdAt: current, updatedAt: current },
+        data: {
+          subject: request.subject,
+          intro: request.intro,
+          offerTitle: request.offerTitle ?? null,
+          createdByProfileId: admin.id,
+          createdAt: current,
+          updatedAt: current,
+        },
       });
       await tx.marketingCampaignSale.createMany({
         data: request.saleIds.map((saleId, position) => ({ campaignId: campaign.id, saleId, position })),
@@ -208,6 +216,7 @@ export const createCampaignService = ({
         data: {
           ...(request.subject === undefined ? {} : { subject: request.subject }),
           ...(request.intro === undefined ? {} : { intro: request.intro }),
+          ...(request.offerTitle === undefined ? {} : { offerTitle: request.offerTitle }),
           updatedAt: now(),
         },
       });
@@ -221,19 +230,26 @@ export const createCampaignService = ({
     const offers = await liveOffers(prisma, id, now(), settings.timeZone);
     const links = unsubscribeLinks({
       token: tokens.createToken("marketing_unsubscribe", NO_SUBSCRIPTION),
-      frontendUrl: settings.frontendUrl,
+      frontendUrl: settings.brand.frontendUrl,
       publicApiUrl: settings.publicApiUrl ?? "https://api.example.invalid",
     });
+    const studio = settings.brand.studio;
     const rendered = renderCampaignEmail({
       subject: campaign.subject,
       intro: campaign.intro,
+      offerTitle: campaign.offerTitle,
       offers,
-      bookingUrl: settings.bookingUrl,
+      firstName: null,
       unsubscribeUrl: links.pageUrl,
-      sender: {
-        name: settings.senderName,
-        postalAddress: settings.postalAddress ?? "[MARKETING_SENDER_ADDRESS]",
-        contact: settings.contact ?? "[MARKETING_SENDER_CONTACT]",
+      // Missing studio settings show as placeholders in the preview only.
+      brand: {
+        ...settings.brand,
+        studio: {
+          ...studio,
+          phone: studio.phone ?? "[STUDIO_PHONE]",
+          email: studio.email ?? "[STUDIO_EMAIL]",
+          address: studio.address ?? "[STUDIO_ADDRESS]",
+        },
       },
     });
     return { ...rendered, headers: links.headers, offers };
@@ -262,16 +278,17 @@ export const createCampaignService = ({
     const offers = await liveOffers(prisma, id, now(), settings.timeZone);
     const links = unsubscribeLinks({
       token: tokens.createToken("marketing_unsubscribe", NO_SUBSCRIPTION),
-      frontendUrl: settings.frontendUrl,
+      frontendUrl: settings.brand.frontendUrl,
       publicApiUrl: sender.publicApiUrl,
     });
     const rendered = renderCampaignEmail({
       subject: `[Test] ${campaign.subject}`,
       intro: campaign.intro,
+      offerTitle: campaign.offerTitle,
       offers,
-      bookingUrl: settings.bookingUrl,
+      firstName: firstNameOf(admin.name),
       unsubscribeUrl: links.pageUrl,
-      sender: sender.sender,
+      brand: settings.brand,
     });
     const outcome = await provider.send({
       to,

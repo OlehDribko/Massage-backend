@@ -44,34 +44,44 @@
 
 **Таймер.** Наступний прохід заплановано на найближчу з подій: час повтору доставки, кінець чужої оренди або — коли добовий ліміт вичерпано — **найближча північ за Парижем**. Коли жодна кампанія не надсилається, таймера немає. Після перезапуску процесу прохід виконується одразу (`start()`).
 
-## 4. Лист
+## 4. Лист (варіант A макета Figma, 1052:2747)
 
-- Тема й вступ — від адміністратора; порожній рядок у вступі розділяє абзаци.
-- Заголовок і блок «Offre de saison»: для кожної акції — назва послуги, тривалість, звичайна ціна (перекреслена), акційна ціна, період «du 3 mars au 15 mars 2027» (або «le 3 mars 2027» для одного дня).
-- Кнопка **«Réserver»** веде на `MARKETING_BOOKING_URL` (за замовчуванням — `FRONTEND_URL`).
-- Підпис: «À bientôt,», назва (`EMAIL_FROM_NAME`), поштова адреса (`MARKETING_SENDER_ADDRESS`), контакт (`MARKETING_SENDER_CONTACT`).
-- **Особисте посилання відписки:** `FRONTEND_URL/unsubscribe?token=…` — наявний токен `marketing_unsubscribe` (діє рік) і наявна сторінка frontend.
+Спільна розкладка клієнтських листів описана в [notifications.md](notifications.md), розділ «Розкладка листів для клієнтів».
+
+- **Згори** — темна смуга-«тікер» (тло `#1c1914`, висота 36): «OFFRE DE SAISON • {ПЕРІОД} • OFFRE DE SAISON», період як у `formatPeriod` («du 1er au 24 décembre 2026»), великими.
+- **Заголовки:** надзаголовок «Offre de saison»; заголовок — тема кампанії (`subject`) + «✨».
+- **Вступ:** «Bonjour {Ім'я}, une offre rien que pour vous.». Ім'я — перше слово з профілю з цим підтвердженим e-mail, якщо він є і в ньому вказано ім'я; інакше «Bonjour, une offre rien que pour vous.». Далі абзаци вступу адміністратора (14px, порожній рядок розділяє абзаци).
+- **Одна картка акції на весь лист** (`offerCard`):
+  - фото `offer.jpg` (190 px, одне для всіх акцій), рамка `#d7c5aa`, радіус 16;
+  - **період** — від найранішого початку до найпізнішого кінця акцій кампанії, без року («DU 1ER AU 24 DÉCEMBRE»);
+  - **заголовок** — `offerTitle` кампанії (до 80 символів; frontend підставляє назву масажу чи категорії), а якщо його немає — «Offre de saison»;
+  - **один масаж** (усі акції з однаковою назвою послуги): опис послуги з каталогу, скорочений до ~140 символів за словом. Для однієї тривалості — «72 €» / «au lieu de» / закреслене «85 €»; для кількох — рядок на кожну тривалість («1 h», ціна, «au lieu de», закреслена стара), від коротшої;
+  - **кілька масажів**: замість опису — перелік: назва, під нею «1 h : 72 € au lieu de 85 €» для кожної тривалості;
+  - **печатка** на межі фото й деталей: «−15 %» і «de remise»; якщо знижки різні — найбільша з «jusqu’à» над числом. Знижка — округлений відсоток від звичайної ціни.
+- **Під карткою:** «Places limitées : réservez votre créneau dès aujourd’hui.»; кнопка «Profiter de l’offre» → `FRONTEND_URL/reserver#sec-promotions`; дрібний текст `OFFER_SMALL_PRINT` («Offre valable sur réservation, dans la limite des créneaux disponibles.», уточнюється з власницею).
+- **Підпис і підвал** з реченням про відписку й **особистим посиланням** `FRONTEND_URL/unsubscribe?token=…` (наявний токен `marketing_unsubscribe`).
 - **Заголовки (RFC 8058):**
   - `List-Unsubscribe: <PUBLIC_API_URL/api/marketing/subscriptions/unsubscribe/one-click?token=…>`;
   - `List-Unsubscribe-Post: List-Unsubscribe=One-Click`.
 
-  Поштові клієнти роблять `POST` на цю адресу без жодної сторінки. Адреса веде на API, бо сторінка frontend не приймає `POST`.
-- HTML і текстова версія мають однаковий вміст; текст адміністратора екрановано.
+  Поштові клієнти роблять `POST` на цю адресу без сторінки, тому вона веде на API: сторінка frontend `POST` не приймає.
+- **Телефон** (≤ 600 px): фото над деталями на всю ширину, висота ~200, печатка по центру нижнього краю фото. Розташування печатки на межі використовує `position:absolute`. Поштові клієнти, що його не підтримують (Gmail), показують печатку над деталями.
+- **HTML і текст:** однаковий вміст; текст адміністратора й імена екрановано.
 
 ## 5. Конфігурація
 
-Змінні читаються лише при `ENABLE_MARKETING_SUBSCRIPTION=true`.
-
 | Змінна | Значення |
 |---|---|
-| `MARKETING_CAMPAIGN_DAILY_LIMIT` | Листів кампаній на добу (Париж), 1–300; за замовчуванням 150 |
-| `MARKETING_SENDER_ADDRESS` | Поштова адреса кабінету для підпису (до 300 символів). **Потрібна для надсилання** |
-| `MARKETING_SENDER_CONTACT` | Контакт для підпису: телефон, e-mail (до 200 символів). **Потрібна для надсилання** |
+| `MARKETING_CAMPAIGN_DAILY_LIMIT` | Листів кампаній на добу (Париж), 1–300; за замовчуванням 150 (з маркетингом) |
 | `PUBLIC_API_URL` | Публічний `https://` origin цього API для відписки в один клік. **Потрібна для надсилання** |
-| `MARKETING_BOOKING_URL` | Адреса кнопки «Réserver»; за замовчуванням `FRONTEND_URL` |
+| `STUDIO_PHONE`, `STUDIO_EMAIL`, `STUDIO_ADDRESS` | Контакти студії в підвалі (спільні для всіх клієнтських листів, [notifications.md](notifications.md)). **Потрібні для надсилання кампаній** |
+| `STUDIO_HOURS` | Години роботи в підвалі; за замовчуванням «Mar – Dim, 10h – 19h» |
+| `EMAIL_ASSETS_URL` | Адреса картинок листів; за замовчуванням `FRONTEND_URL/email` |
+
+`MARKETING_SENDER_ADDRESS`, `MARKETING_SENDER_CONTACT` і `MARKETING_BOOKING_URL` (PR #65) прибрано: замість них — `STUDIO_*` і фіксована адреса `/reserver#sec-promotions`. Ніде на staging вони не задавались.
 
 **Коли кампанії не працюють:**
-- без трьох обов'язкових змінних тестовий лист і запуск повертають `409 CAMPAIGN_SENDER_DETAILS_MISSING` (з `missingSettings`), а обробник черги кампаній не створюється;
+- без `STUDIO_PHONE`, `STUDIO_EMAIL`, `STUDIO_ADDRESS` чи `PUBLIC_API_URL` тестовий лист і запуск повертають `409 CAMPAIGN_SENDER_DETAILS_MISSING` (з `missingSettings`), а обробник черги кампаній не створюється;
 - без `ENABLE_BOOKING_NOTIFICATIONS=true` (обробника немає) запуск повертає `409 CAMPAIGN_SENDING_UNAVAILABLE`.
 
 Відправник і ключ Brevo — ті самі, що для маркетингу. Поза production діє `MARKETING_RECIPIENT_ALLOWLIST`: адресам поза списком лист не надсилається (`skipped`), а тестовий лист — лише на дозволену адресу адміна.
@@ -83,9 +93,9 @@
 | Запит | Відповідь |
 |---|---|
 | `GET /` | `200 { dailyLimit, usedToday, campaigns: [Campaign] }` — від найновіших, зі статистикою `stats: { queued, sent, failed, skipped }` |
-| `POST /` `{ subject, intro, saleIds }` | `201 { campaign }` — чернетка. `saleIds`: 1–30 наявних акцій, що не завершились (`400`, `errors[].field = ["saleIds", i]`) |
+| `POST /` `{ subject, intro, offerTitle?, saleIds }` | `201 { campaign }` — чернетка; `offerTitle` — заголовок картки акції (до 80 символів, порожній або `null` = «Offre de saison»). `saleIds`: 1–30 наявних акцій, що не завершились (`400`, `errors[].field = ["saleIds", i]`) |
 | `GET /:id` | `200 { campaign }` |
-| `PATCH /:id` `{ subject?, intro?, saleIds? }` | Лише чернетка: `200`; інакше `409 CAMPAIGN_NOT_DRAFT` |
+| `PATCH /:id` `{ subject?, intro?, offerTitle?, saleIds? }` | Лише чернетка: `200`; інакше `409 CAMPAIGN_NOT_DRAFT` |
 | `GET /:id/preview` | `200 { subject, html, text, headers, offers }` — лист, як його зараз отримали б підписники; посилання відписки — заглушка |
 | `POST /:id/test` | `200 { sentTo }` — лист з темою «[Test] …» на e-mail адміна, одразу, поза чергою й лімітом. `409 CAMPAIGN_SENDER_DETAILS_MISSING`, `403 TEST_RECIPIENT_NOT_ALLOWED`, `502 CAMPAIGN_TEST_NOT_SENT` |
 | `POST /:id/launch` | `200 { campaign }` — один раз, лише з чернетки. Повтор чи подвійний клік: `409 CAMPAIGN_NOT_DRAFT`, нових листів у черзі не з'являється (блокування рядка кампанії + унікальний ключ доставок). Також `409 CAMPAIGN_NO_OFFERS`, `409 CAMPAIGN_SENDER_DETAILS_MISSING`, `409 CAMPAIGN_SENDING_UNAVAILABLE`. Якщо підписників немає — одразу `sent` |
@@ -106,7 +116,7 @@
 - **Квоти:** не більше `MARKETING_CAMPAIGN_DAILY_LIMIT` листів кампаній на добу. Brevo на безкоштовному тарифі — 300 на добу разом із транзакційними. Повтори після тайм-ауту чи 5xx можуть бути прийняті Brevo двічі, якщо минуло понад 30 хв: це межа ідемпотентності Brevo (як для сповіщень).
 - **Як зупинити:**
   - кампанію — `POST /:id/cancel`;
-  - усі кампанії на сервері — прибрати `MARKETING_SENDER_ADDRESS`, `MARKETING_SENDER_CONTACT` чи `PUBLIC_API_URL`, або вимкнути `ENABLE_BOOKING_NOTIFICATIONS` чи `ENABLE_MARKETING_SUBSCRIPTION`.
+  - усі кампанії на сервері — прибрати `STUDIO_PHONE`, `STUDIO_EMAIL`, `STUDIO_ADDRESS` чи `PUBLIC_API_URL`, або вимкнути `ENABLE_BOOKING_NOTIFICATIONS` чи `ENABLE_MARKETING_SUBSCRIPTION`.
 
 ## 8. Тести
 

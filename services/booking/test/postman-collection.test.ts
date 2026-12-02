@@ -10,6 +10,7 @@ import { ownSubscriptionSchema, syncSchema } from "../src/modules/profiles/profi
 import { updateOwnProfileSchema } from "../src/modules/profiles/profile.schema.js";
 import { createSalesSchema, updateSaleSchema } from "../src/modules/catalog/service-sale.schema.js";
 import { createCampaignSchema, updateCampaignSchema } from "../src/modules/marketing/campaigns/campaign.schema.js";
+import { issueGiftCardSchema, resendGiftCardSchema } from "../src/modules/gift-cards/issued/issued-card.schema.js";
 import { createBlockSchema, updateBlockSchema } from "../src/modules/schedule/schedule-block.schema.js";
 import { scheduleClosuresSchema, scheduleDaysSchema, scheduleExceptionSchema, weeklyScheduleSchema } from "../src/modules/schedule/schedule.schema.js";
 import { buildOpenApiDocument } from "../src/openapi/document.js";
@@ -172,6 +173,8 @@ const BODY_SCHEMAS: Record<string, z.ZodType> = {
   createServiceSales: createSalesSchema,
   updateServiceSale: updateSaleSchema,
   createCampaign: createCampaignSchema,
+  issueGiftCard: issueGiftCardSchema,
+  resendGiftCard: resendGiftCardSchema,
   updateCampaign: updateCampaignSchema,
 };
 
@@ -249,11 +252,13 @@ describe("Postman collection", () => {
       expect(key === "{{bookingIdempotencyKey}}" || idempotencyKeySchema.safeParse(key).success, r.name).toBe(true);
     }
     const generators = allScripts.filter((s) => s.includes("{{$guid}}"));
-    expect(generators).toHaveLength(4);
+    expect(generators).toHaveLength(6);
     expect(generators[0]).toContain('if (missing.length === 0 && !pm.environment.get("bookingIdempotencyKey"))');
     expect(generators[1]).toContain('if (!pm.environment.get("giftCardIdempotencyKey"))');
     expect(generators[2]).toContain('if (!pm.environment.get("blockIdempotencyKey"))');
-    expect(generators[3]).toContain('if (!pm.environment.get("saleIdempotencyKey"))');
+    expect(generators.some((script) => script.includes('if (!pm.environment.get("saleIdempotencyKey"))'))).toBe(true);
+    expect(generators.some((script) => script.includes('if (!pm.environment.get("giftCardIssueIdempotencyKey"))'))).toBe(true);
+    expect(generators.some((script) => script.includes('if (!pm.environment.get("giftCardResendIdempotencyKey"))'))).toBe(true);
   });
 
   it("createServiceSales always sends the key of its own variable", () => {
@@ -317,7 +322,7 @@ describe("Postman collection", () => {
 
   it("scripts keep tokens in the environment only and print no values", () => {
     const saved = new Set(allScripts.flatMap((s) => [...s.matchAll(/pm\.environment\.set\((\w+|"\w+")/g)].map((m) => m[1] ?? "")));
-    expect([...saved].sort()).toEqual(['"adminProfileId"', '"blockId"', '"blockIdempotencyKey"', '"bookingId"', '"bookingIdempotencyKey"', '"campaignId"', '"clientProfileId"', '"giftCardIdempotencyKey"', '"giftCardRequestId"', '"saleId"', '"saleIdempotencyKey"', "ID_VAR", "REFRESH_VAR"]);
+    expect([...saved].sort()).toEqual(['"adminProfileId"', '"blockId"', '"blockIdempotencyKey"', '"bookingId"', '"bookingIdempotencyKey"', '"campaignId"', '"clientProfileId"', '"giftCardId"', '"giftCardIdempotencyKey"', '"giftCardIssueIdempotencyKey"', '"giftCardRequestId"', '"giftCardResendIdempotencyKey"', '"saleId"', '"saleIdempotencyKey"', "ID_VAR", "REFRESH_VAR"]);
     for (const s of allScripts) {
       expect(s).not.toMatch(/pm\.(globals|collectionVariables)\.set|pm\.variables\.set|pm\.sendRequest|setNextRequest|postman\.set/);
       for (const call of s.match(/console\.\w+\([^\n]*/g) ?? []) {
