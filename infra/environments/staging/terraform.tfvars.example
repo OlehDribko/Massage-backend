@@ -39,3 +39,10 @@ booking_image_commit_sha = "<40-character commit SHA>"
 # api_throttling_burst_limit = 10
 # github_deploy_environment  = "staging"
 # firebase_project_id        = "massage-fr"  # staging Firebase project
+
+# Studio details in client emails (footer, gift cards). Real values only in
+# the ignored terraform.tfvars; left out = not shown.
+# studio_phone   = "+33 6 00 00 00 00"
+# studio_email   = "contact@example.invalid"
+# studio_address = "1 rue de l'Exemple, 33000 Bordeaux"
+# studio_hours   = "Mar – Dim, 10h – 19h"

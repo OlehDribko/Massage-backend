@@ -40,6 +40,16 @@ locals {
   # its own settings; the sender and the Brevo key are shared and added while
   # at least one is on. Both off: nothing is added, the API defaults to
   # ENABLE_BOOKING_NOTIFICATIONS=false and ENABLE_MARKETING_SUBSCRIPTION=false.
+  # Studio details of client emails: only the ones that are set.
+  api_studio_environment = [
+    for entry in [
+      { name = "STUDIO_PHONE", value = var.studio_phone },
+      { name = "STUDIO_EMAIL", value = var.studio_email },
+      { name = "STUDIO_ADDRESS", value = var.studio_address },
+      { name = "STUDIO_HOURS", value = var.studio_hours },
+    ] : entry if entry.value != null
+  ]
+
   api_notification_environment = concat(
     var.enable_booking_notifications ? [
       { name = "ENABLE_BOOKING_NOTIFICATIONS", value = "true" },
@@ -138,7 +148,7 @@ resource "aws_ecs_task_definition" "api" {
         { name = "CORS_ALLOWED_ORIGIN_PATTERNS", value = join(",", var.cors_allowed_origin_patterns) },
         # Replaced with the deployed commit SHA by the deploy workflow.
         { name = "APP_VERSION", value = var.booking_image_commit_sha },
-      ], local.api_notification_environment)
+      ], local.api_notification_environment, local.api_studio_environment)
       secrets = concat([
         { name = "DATABASE_URL", valueFrom = local.booking_parameter_arns.database_url },
         { name = "FIREBASE_SERVICE_ACCOUNT_JSON", valueFrom = local.booking_parameter_arns.firebase_service_account },

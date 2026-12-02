@@ -370,3 +370,53 @@ variable "marketing_frontend_url" {
     error_message = "marketing_frontend_url must be an exact https origin such as https://app.example.com (no path, no trailing slash)."
   }
 }
+
+# --- Studio details in client emails (docs/notifications.md, section 15) ---
+# Shown in the footer of client emails and on gift cards. Values live in the
+# ignored terraform.tfvars (this repository is public): no default here. A
+# variable left null adds no environment entry, and the email leaves that
+# detail out.
+
+variable "studio_phone" {
+  description = "STUDIO_PHONE of the API: the studio's phone in client emails."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.studio_phone == null || (length(trimspace(var.studio_phone)) > 0 && length(var.studio_phone) <= 40 && !can(regex("[\\r\\n]", var.studio_phone)))
+    error_message = "studio_phone must be a single line of at most 40 characters."
+  }
+}
+
+variable "studio_email" {
+  description = "STUDIO_EMAIL of the API: the studio's contact address shown in client emails (not the sender)."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.studio_email == null || can(regex("^[^@\\s,]+@[^@\\s,]+\\.[^@\\s,]+$", var.studio_email))
+    error_message = "studio_email must be an email address."
+  }
+}
+
+variable "studio_address" {
+  description = "STUDIO_ADDRESS of the API: the studio's postal address in client emails."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.studio_address == null || (length(trimspace(var.studio_address)) > 0 && length(var.studio_address) <= 200 && !can(regex("[\\r\\n]", var.studio_address)))
+    error_message = "studio_address must be a single line of at most 200 characters."
+  }
+}
+
+variable "studio_hours" {
+  description = "STUDIO_HOURS of the API: opening hours in the footer of client emails, e.g. \"Mar – Dim, 10h – 19h\"."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.studio_hours == null || (length(trimspace(var.studio_hours)) > 0 && length(var.studio_hours) <= 80 && !can(regex("[\\r\\n]", var.studio_hours)))
+    error_message = "studio_hours must be a single line of at most 80 characters."
+  }
+}
