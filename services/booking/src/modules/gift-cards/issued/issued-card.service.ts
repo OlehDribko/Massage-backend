@@ -5,7 +5,7 @@ import { AppError } from "../../../shared/errors/app-error.js";
 import { idempotencyKeyReused } from "../../../shared/http/idempotency-key.js";
 import { serviceNotFound } from "../../catalog/catalog.service.js";
 import { daysBetween, localDateTimeOf, localDateToDb } from "../../schedule/zoned-time.js";
-import { audiencesFor, ISSUED_GIFT_CARD_EVENT, recordIssuedGiftCardEvents, type GiftCardAudience } from "./issued-card.events.js";
+import { audiencesFor, GIFT_CARD_EMAIL_EVENT_TYPES, recordIssuedGiftCardEvents, type GiftCardAudience } from "./issued-card.events.js";
 import { addMonthsClamped, DEFAULT_VALIDITY_MONTHS, type IssueGiftCardRequest, type ResendGiftCardRequest } from "./issued-card.schema.js";
 
 /**
@@ -85,7 +85,7 @@ export const createIssuedGiftCardService = ({
                d.status::text AS status, d."resultCode"
           FROM "OutboxEvent" o
           LEFT JOIN "NotificationDelivery" d ON d."eventId" = o.id
-         WHERE o.type = ${ISSUED_GIFT_CARD_EVENT} AND o."aggregateId" = ANY(${ids}::uuid[])
+         WHERE o.type = ANY(${GIFT_CARD_EMAIL_EVENT_TYPES}::text[]) AND o."aggregateId" = ANY(${ids}::uuid[])
          ORDER BY o.position`,
     );
     for (const row of rows) {
@@ -186,9 +186,9 @@ export const createIssuedGiftCardService = ({
             serviceName: service?.name ?? null,
             durationMinutes: service?.durationMinutes ?? null,
             amountCents: request.kind === "amount" ? request.amountCents : null,
-            senderFirstName: request.sender.firstName,
-            senderLastName: request.sender.lastName,
-            senderEmail: request.sender.email,
+            senderFirstName: request.sender?.firstName ?? null,
+            senderLastName: request.sender?.lastName ?? null,
+            senderEmail: request.sender?.email ?? null,
             recipientFirstName: request.recipient.firstName,
             recipientLastName: request.recipient.lastName,
             recipientEmail: request.recipient.email,
@@ -240,7 +240,11 @@ export const createIssuedGiftCardService = ({
           code: "GIFT_CARD_DATA_ERASED",
         });
       }
+      if (request.to === "sender" && card.senderEmail === null) {
+        throw new AppError(409, "No email address was given for the giver of this card", { code: "GIFT_CARD_SENDER_EMAIL_MISSING" });
+      }
       const current = now();
+      // "both" without a giver's address: the receiver only.
       const audiences: GiftCardAudience[] = audiencesFor(card, request.to);
       await recordIssuedGiftCardEvents(tx, card, { audiences, reason: "resent", key: `resend:${randomUUID()}`, at: current });
       await tx.giftCardWriteRequest.create({

@@ -20,9 +20,31 @@ const emailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email({ erro
 
 const personSchema = z.strictObject({ firstName: nameSchema, lastName: nameSchema, email: emailSchema });
 
+/** Optional field: "" and blanks mean the same as a missing one (null); otherwise `schema` applies. */
+const optionalField = <T extends z.ZodType<string, string>>(schema: T) =>
+  z
+    .string()
+    .transform((value) => (value.trim() === "" ? null : value))
+    .pipe(schema.nullable())
+    .optional();
+
+export type GiftCardSender = { firstName: string | null; lastName: string | null; email: string | null };
+
+/**
+ * The giver is optional (owner's decision 2026-12-02): absent, null, {} or
+ * only blanks mean no giver (null); otherwise each field is optional.
+ */
+const senderSchema = z
+  .strictObject({ firstName: optionalField(nameSchema), lastName: optionalField(nameSchema), email: optionalField(emailSchema) })
+  .nullish()
+  .transform((value): GiftCardSender | null => {
+    const sender = { firstName: value?.firstName ?? null, lastName: value?.lastName ?? null, email: value?.email ?? null };
+    return sender.firstName === null && sender.lastName === null && sender.email === null ? null : sender;
+  });
+
 const common = {
   serialNumber: serialNumberSchema,
-  sender: personSchema,
+  sender: senderSchema,
   recipient: personSchema,
   /** Local date (Europe/Paris); default today. */
   issuedOn: localDateSchema.optional(),

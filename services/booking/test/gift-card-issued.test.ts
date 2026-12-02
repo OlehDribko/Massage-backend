@@ -53,7 +53,22 @@ describe("request validation", () => {
     expect(issueGiftCardSchema.safeParse({ kind: "amount", amountCents: 0, ...people }).success).toBe(false);
     expect(issueGiftCardSchema.safeParse({ kind: "amount", amountCents: 120.5, ...people }).success).toBe(false);
     const parsed = issueGiftCardSchema.parse({ kind: "amount", amountCents: 12000, ...people });
-    expect(parsed.sender.email).toBe("marie@example.invalid");
+    expect(parsed.sender?.email).toBe("marie@example.invalid");
+  });
+
+  it("the giver is optional: absent, null, {} or blanks mean none; each field optional; blanks are missing", () => {
+    const base = { kind: "amount", amountCents: 12000, serialNumber: "CC-1", recipient: { firstName: "Paul", lastName: "Martin", email: "paul@example.invalid" } };
+    for (const sender of [undefined, null, {}, { firstName: "", lastName: "  ", email: "" }]) {
+      expect(issueGiftCardSchema.parse({ ...base, sender }).sender, JSON.stringify(sender)).toBeNull();
+    }
+    expect(issueGiftCardSchema.parse({ ...base, sender: { firstName: " Marie ", lastName: "" } }).sender).toEqual({ firstName: "Marie", lastName: null, email: null });
+    expect(issueGiftCardSchema.parse({ ...base, sender: { email: "Marie@Example.invalid" } }).sender).toEqual({ firstName: null, lastName: null, email: "marie@example.invalid" });
+    // Given fields keep their rules; the receiver stays required.
+    expect(issueGiftCardSchema.safeParse({ ...base, sender: { email: "not-an-email" } }).success).toBe(false);
+    expect(issueGiftCardSchema.safeParse({ ...base, sender: { firstName: "x".repeat(81) } }).success).toBe(false);
+    expect(issueGiftCardSchema.safeParse({ ...base, sender: { nickname: "M" } }).success).toBe(false);
+    expect(issueGiftCardSchema.safeParse({ ...base, recipient: { firstName: "Paul", lastName: "Martin", email: "" } }).success).toBe(false);
+    expect(issueGiftCardSchema.safeParse({ ...base, recipient: undefined }).success).toBe(false);
   });
 
   it("who gets an email: both, one, or only the receiver when the addresses are the same", () => {
@@ -62,6 +77,8 @@ describe("request validation", () => {
     expect(audiencesFor(card, "sender")).toEqual(["sender"]);
     expect(audiencesFor({ senderEmail: "a@example.invalid", recipientEmail: "a@example.invalid" }, "both")).toEqual(["recipient"]);
     expect(audiencesFor({ senderEmail: "a@example.invalid", recipientEmail: "a@example.invalid" }, "sender")).toEqual(["recipient"]);
+    // No giver's address: the receiver only ("sender" alone is refused by the service before).
+    expect(audiencesFor({ senderEmail: null, recipientEmail: "b@example.invalid" }, "both")).toEqual(["recipient"]);
   });
 });
 
@@ -99,6 +116,32 @@ describe("gift card emails (Figma 1040:1748 / 1040:1824)", () => {
     expect(email.text).toContain("À utiliser pour : Le soin de votre choix\nValeur : 120 €");
   });
 
+  it("to the receiver without a giver's name: the giver is not mentioned at all", () => {
+    for (const sender of [null, { firstName: null, lastName: null, email: "marie@example.invalid" }]) {
+      const email = renderIssuedGiftCardEmail(payload({ sender }), TEST_BRAND);
+      expect(email.subject).toBe("Une carte cadeau pour vous");
+      expect(email.text).toContain("Bonjour Paul, un moment de détente vous est offert.");
+      expect(email.html).toContain("Un moment de détente vous est offert.");
+      expect(`${email.html}${email.text}`).not.toMatch(/offert par|vous offre|Un proche|null|undefined/);
+      expect(email.text).toContain("CARTE CADEAU — N° CC-2026-0004\nBénéficiaire : Paul Martin");
+    }
+  });
+
+  it("a partial giver's name is used as given", () => {
+    const email = renderIssuedGiftCardEmail(payload({ sender: { firstName: "Marie", lastName: null, email: null } }), TEST_BRAND);
+    expect(email.subject).toBe("Marie vous offre une carte cadeau");
+    expect(email.text).toContain("Un moment de détente offert par Marie\n");
+    const byLast = renderIssuedGiftCardEmail(payload({ sender: { firstName: null, lastName: "Dupont", email: null } }), TEST_BRAND);
+    expect(byLast.text).toContain("Bonjour Paul, Dupont vous offre un moment de détente.");
+  });
+
+  it("to a giver without a name: Bonjour, merci pour votre confiance !", () => {
+    const email = renderIssuedGiftCardEmail(payload({ audience: "sender", sender: { firstName: null, lastName: null, email: "marie@example.invalid" } }), TEST_BRAND);
+    expect(email.subject).toBe("Votre carte cadeau pour Paul Martin est prête");
+    expect(email.text).toContain("Bonjour, merci pour votre confiance !");
+    expect(email.text).not.toMatch(/offert par/);
+  });
+
   it("escapes names and the serial number in HTML", () => {
     const email = renderIssuedGiftCardEmail(
       payload({ sender: { firstName: "<script>", lastName: "&Co", email: "x@example.invalid" }, serialNumber: "A/1" }),
@@ -112,5 +155,12 @@ describe("gift card emails (Figma 1040:1748 / 1040:1824)", () => {
     const row = { type: "gift_card.issued", schemaVersion: 1, aggregateType: "gift_card", aggregateId: payload().giftCardId };
     expect(parseIssuedGiftCardEvent({ ...row, payload: payload() }).ok).toBe(true);
     expect(parseIssuedGiftCardEvent({ ...row, payload: payload({ amountCents: 100 }) })).toEqual({ ok: false, reason: "inconsistent_payload" });
+    // This release writes gift_card.sent; the giver may be missing.
+    const sent = { ...row, type: "gift_card.sent" };
+    expect(parseIssuedGiftCardEvent({ ...sent, payload: payload({ sender: null }) }).ok).toBe(true);
+    expect(parseIssuedGiftCardEvent({ ...sent, payload: payload({ sender: { firstName: "Marie", lastName: null, email: null } }) }).ok).toBe(true);
+    // An email to a giver without an address is inconsistent.
+    expect(parseIssuedGiftCardEvent({ ...sent, payload: payload({ audience: "sender", sender: null }) })).toEqual({ ok: false, reason: "inconsistent_payload" });
+    expect(parseIssuedGiftCardEvent({ ...row, type: "gift_card.other", payload: payload() })).toEqual({ ok: false, reason: "unsupported_event_type" });
   });
 });

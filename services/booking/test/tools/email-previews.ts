@@ -102,6 +102,9 @@ const previews: [name: string, email: RenderedEmail][] = [
   ["campaign-several-massages", campaign([offer(), offer({ saleId: "s3", serviceId: "v2", serviceName: "Shiatsu", serviceDescription: null, regularPriceCents: 9000, salePriceCents: 7650 })], "Massages énergétiques")],
   ["gift-card-request-received", renderGiftCardReceivedEmail(BRAND)],
   ["gift-card-to-recipient-service", renderIssuedGiftCardEmail(card(), BRAND)],
+  // No giver given (owner's decision 2026-12-02): the giver is not mentioned.
+  ["gift-card-to-recipient-no-giver", renderIssuedGiftCardEmail(card({ sender: null }), BRAND)],
+  ["gift-card-to-sender-no-name", renderIssuedGiftCardEmail(card({ audience: "sender", sender: { firstName: null, lastName: null, email: "marie@example.invalid" } }), BRAND)],
   ["gift-card-to-sender-amount", renderIssuedGiftCardEmail(card({ audience: "sender", kind: "amount", service: null, amountCents: 12000 }), BRAND)],
 ];
 

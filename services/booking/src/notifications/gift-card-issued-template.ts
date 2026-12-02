@@ -1,6 +1,6 @@
 import { BRAND, formatDateFr, formatEuros, formatHours, img, renderBrandEmail, SANS, SERIF, type Brand, type BrandBlock } from "../shared/email/brand-layout.js";
 import { escapeHtml, oneLine, type RenderedEmail } from "../shared/email/layout.js";
-import type { IssuedGiftCardPayload } from "./gift-card-issued-contract.js";
+import { giverName, type IssuedGiftCardPayload } from "./gift-card-issued-contract.js";
 
 /**
  * The gift card emails of the Figma "Email" page (1040:1748 for a massage,
@@ -34,7 +34,8 @@ const cardFields = (payload: IssuedGiftCardPayload): { what: [string, string]; w
     : { what: ["Massage", oneLine(payload.service.name)], worth: ["Durée", formatHours(payload.service.durationMinutes)] };
 
 export const giftCardBlock = (payload: IssuedGiftCardPayload, brand: Brand): BrandBlock => {
-  const giver = fullName(payload.sender);
+  const giverRaw = giverName(payload);
+  const giver = giverRaw === null ? null : oneLine(giverRaw);
   const receiver = fullName(payload.recipient);
   const { what, worth } = cardFields(payload);
   const studio = brand.studio;
@@ -52,7 +53,8 @@ export const giftCardBlock = (payload: IssuedGiftCardPayload, brand: Brand): Bra
     `<td align="right" valign="top"><span style="display:inline-block;padding:4px 8px;border:1px solid ${BRAND.body};border-radius:8px;font-family:${SANS};font-size:11px;font-weight:600;color:${BRAND.body};white-space:nowrap">N° ${escapeHtml(oneLine(payload.serialNumber))}</span></td>` +
     `</tr></table>` +
     `<div style="padding:52px 0 0;font-family:${SERIF};font-size:40px;line-height:1.1;color:${BRAND.body}">Carte <span style="font-style:italic;font-weight:300;color:${BRAND.gold}">cadeau</span></div>` +
-    `<div style="padding:6px 0 0;font-family:${SANS};font-size:14px;line-height:1.4;color:#b7b4b0">Un moment de détente offert par ${escapeHtml(giver)}</div>` +
+    // Without a giver's name the line is left out (owner's decision 2026-12-02).
+    (giver === null ? "" : `<div style="padding:6px 0 0;font-family:${SANS};font-size:14px;line-height:1.4;color:#b7b4b0">Un moment de détente offert par ${escapeHtml(giver)}</div>`) +
     `</td></tr>` +
     // Details.
     `<tr><td bgcolor="${BRAND.body}" style="padding:22px 28px;background-color:${BRAND.body}">` +
@@ -68,7 +70,7 @@ export const giftCardBlock = (payload: IssuedGiftCardPayload, brand: Brand): Bra
     `</td></tr></table>`;
   const text = [
     `CARTE CADEAU — N° ${oneLine(payload.serialNumber)}`,
-    `Un moment de détente offert par ${giver}`,
+    ...(giver === null ? [] : [`Un moment de détente offert par ${giver}`]),
     `Bénéficiaire : ${receiver}`,
     `${what[0]} : ${what[1]}`,
     `${worth[0]} : ${worth[1]}`,
@@ -81,20 +83,26 @@ export const giftCardBlock = (payload: IssuedGiftCardPayload, brand: Brand): Bra
 };
 
 export const renderIssuedGiftCardEmail = (payload: IssuedGiftCardPayload, brand: Brand): RenderedEmail => {
-  const giver = fullName(payload.sender);
+  const giverRaw = giverName(payload);
+  const giver = giverRaw === null ? null : oneLine(giverRaw);
   const receiver = fullName(payload.recipient);
   const forGiver = payload.audience === "sender";
+  const giverFirstName = payload.sender?.firstName ?? null;
+  // Without a giver's name the giver is not mentioned at all (no "Un proche…").
+  const offered = giver === null ? "un moment de détente vous est offert." : `${giver} vous offre un moment de détente.`;
   return renderBrandEmail(
     {
-      subject: forGiver ? `Votre carte cadeau pour ${receiver} est prête` : `${giver} vous offre une carte cadeau`,
-      preheader: forGiver ? `La carte cadeau pour ${receiver} est prête.` : `${giver} vous offre un moment de détente.`,
+      subject: forGiver ? `Votre carte cadeau pour ${receiver} est prête` : giver === null ? "Une carte cadeau pour vous" : `${giver} vous offre une carte cadeau`,
+      preheader: forGiver ? `La carte cadeau pour ${receiver} est prête.` : giver === null ? "Un moment de détente vous est offert." : offered,
       top: { kind: "band" },
       eyebrow: "Votre carte cadeau",
       title: forGiver ? "Votre carte est prête" : "Un cadeau pour vous",
       emoji: "🎁",
       intro: forGiver
-        ? `Bonjour ${oneLine(payload.sender.firstName)}, merci pour votre confiance !`
-        : `Bonjour ${oneLine(payload.recipient.firstName)}, ${giver} vous offre un moment de détente.`,
+        ? giverFirstName === null
+          ? "Bonjour, merci pour votre confiance !"
+          : `Bonjour ${oneLine(giverFirstName)}, merci pour votre confiance !`
+        : `Bonjour ${oneLine(payload.recipient.firstName)}, ${offered}`,
       paragraphs: [
         forGiver
           ? `Voici la carte cadeau pour ${receiver}. Nous l’avons également envoyée par e-mail à ${receiver}. La carte peut aussi être imprimée et présentée lors du rendez-vous.`
