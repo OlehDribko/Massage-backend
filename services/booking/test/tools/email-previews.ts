@@ -10,6 +10,7 @@ import { renderEmail, type RenderedEmail } from "../../src/notifications/templat
 import { escapeHtml } from "../../src/shared/email/layout.js";
 import { renderCampaignEmail, type CampaignOffer } from "../../src/modules/marketing/campaigns/campaign-email.js";
 import { renderIssuedGiftCardEmail } from "../../src/notifications/gift-card-issued-template.js";
+import { renderGiftCardReceivedEmail } from "../../src/notifications/gift-card-received-template.js";
 import type { IssuedGiftCardPayload } from "../../src/notifications/gift-card-issued-contract.js";
 import type { Brand } from "../../src/shared/email/brand-layout.js";
 import { cancelledPayload, createdPayload, eventOf, rescheduledPayload } from "../helpers/booking-event.js";
@@ -17,13 +18,15 @@ import { cancelledPayload, createdPayload, eventOf, rescheduledPayload } from ".
 const SENDER = process.env.EMAIL_FROM_NAME ?? "Стефанія Бень";
 const FRONTEND = "https://massage-e9zb.vercel.app";
 const outDir = resolve(process.argv[2] ?? "tmp/email-previews");
-const options = { senderName: SENDER };
+const studioOptions = { senderName: SENDER };
 // Images from the production frontend; sample studio details.
 const BRAND: Brand = {
   frontendUrl: FRONTEND,
   assetsUrl: `${FRONTEND}/email`,
   studio: { phone: "06 12 34 56 78", email: "contact@example.invalid", address: "12 rue de l’Exemple, 75011 Paris", hours: "Mar – Dim, 10h – 19h" },
 };
+// Client emails in the client layout; studio emails keep theirs.
+const options = { senderName: SENDER, brand: BRAND };
 const offer = (overrides: Partial<CampaignOffer> = {}): CampaignOffer => ({
   saleId: "s1",
   serviceId: "v1",
@@ -71,10 +74,10 @@ const previews: [name: string, email: RenderedEmail][] = [
   ["client-rescheduled", renderEmail(rescheduled, "client", options)],
   ["client-cancelled-by-client", renderEmail(eventOf("booking.cancelled", cancelledPayload("client", null)), "client", options)],
   ["client-cancelled-by-studio", renderEmail(eventOf("booking.cancelled", cancelledPayload("admin", "Fermeture exceptionnelle")), "client", options)],
-  ["studio-new", renderEmail(created, "studio", options)],
-  ["studio-new-after-moves", renderEmail(rescheduled, "studio", { ...options, studio: { kind: "new" } })],
-  ["studio-moved", renderEmail(rescheduled, "studio", options)],
-  ["studio-cancelled", renderEmail(eventOf("booking.cancelled", cancelledPayload("client", null)), "studio", options)],
+  ["studio-new", renderEmail(created, "studio", studioOptions)],
+  ["studio-new-after-moves", renderEmail(rescheduled, "studio", { ...studioOptions, studio: { kind: "new" } })],
+  ["studio-moved", renderEmail(rescheduled, "studio", studioOptions)],
+  ["studio-cancelled", renderEmail(eventOf("booking.cancelled", cancelledPayload("client", null)), "studio", studioOptions)],
   [
     "studio-gift-card-request",
     renderGiftCardRequestEmail({
@@ -97,6 +100,7 @@ const previews: [name: string, email: RenderedEmail][] = [
   ["campaign-one-massage", campaign([offer()], "Massage Tuina")],
   ["campaign-one-massage-durations", campaign([offer(), offer({ saleId: "s2", durationMinutes: 90, regularPriceCents: 11000, salePriceCents: 8800 })], "Massage Tuina")],
   ["campaign-several-massages", campaign([offer(), offer({ saleId: "s3", serviceId: "v2", serviceName: "Shiatsu", serviceDescription: null, regularPriceCents: 9000, salePriceCents: 7650 })], "Massages énergétiques")],
+  ["gift-card-request-received", renderGiftCardReceivedEmail(BRAND)],
   ["gift-card-to-recipient-service", renderIssuedGiftCardEmail(card(), BRAND)],
   ["gift-card-to-sender-amount", renderIssuedGiftCardEmail(card({ audience: "sender", kind: "amount", service: null, amountCents: 12000 }), BRAND)],
 ];

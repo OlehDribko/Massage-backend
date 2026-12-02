@@ -219,6 +219,23 @@ export const renderBrandEmail = (content: BrandEmailContent, brand: Brand): Rend
   return { subject: oneLine(content.subject), html, text };
 };
 
+/** Label-above-value rows in a light panel (booking details), with the text twin "Label : value". */
+export const detailsBlock = (details: [label: string, value: string][]): BrandBlock => ({
+  html:
+    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="${BRAND.panel}" style="background-color:${BRAND.panel};border-radius:12px"><tr><td style="padding:20px 24px">` +
+    details
+      .map(
+        ([label, value], index) =>
+          `<div style="padding:${index === 0 ? "0" : "14px"} 0 0">` +
+          `<div style="font-family:${SANS};font-size:11px;line-height:1.4;font-weight:600;letter-spacing:.66px;text-transform:uppercase;color:${BRAND.muted}">${escapeHtml(oneLine(label))}</div>` +
+          `<div style="padding:4px 0 0;font-family:${SANS};font-size:16px;line-height:1.4;font-weight:500;color:${BRAND.dark}">${escapeHtml(oneLine(value))}</div>` +
+          `</div>`,
+      )
+      .join("") +
+    `</td></tr></table>`,
+  text: details.map(([label, value]) => `${oneLine(label)} : ${oneLine(value)}`).join("\n"),
+});
+
 const euroGroups = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 });
 
 /** Integer cents → "72 €" (whole euros) or "72,50 €" (integer arithmetic only). */
