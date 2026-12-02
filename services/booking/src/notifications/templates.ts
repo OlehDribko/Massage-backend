@@ -76,9 +76,10 @@ const clientDetails = (payload: BookingPayload): EmailDetail[] => [
   ["Téléphone", payload.client.phone ?? "(non renseigné)"],
 ];
 
+/** "Bonjour Anna," with the first word of the profile name (as in offers emails), or "Bonjour,". */
 const greetingFor = (payload: BookingPayload): string => {
-  const name = payload.client.name === null ? "" : oneLine(payload.client.name);
-  return name === "" ? "Bonjour," : `Bonjour ${name},`;
+  const first = payload.client.name === null ? "" : (oneLine(payload.client.name).split(" ")[0] ?? "");
+  return first === "" ? "Bonjour," : `Bonjour ${first},`;
 };
 
 const reasonDetails = (reason: string | null): EmailDetail[] => (reason === null ? [] : [["Motif", reason]]);

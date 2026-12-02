@@ -27,7 +27,7 @@ describe("client emails about bookings, client layout", () => {
     const email = renderEmail(eventOf("booking.created", createdPayload()), "client", options);
     expect(email.subject).toBe("Votre rendez-vous est confirmé");
     expect(email.text).toContain("VOTRE RENDEZ-VOUS\nRendez-vous confirmé");
-    expect(email.text).toContain("Votre rendez-vous est confirmé. Voici le récapitulatif.");
+    expect(email.text).toContain("Bonjour Anna,\n\nVotre rendez-vous est confirmé. Voici le récapitulatif.");
     expect(email.text).toMatch(/Date : .+\nPrestation : .+\nDurée : .+\nPrix : .+\nPaiement : sur place, le jour du rendez-vous/);
     expectClientLayout(email);
   });
@@ -51,7 +51,16 @@ describe("client emails about bookings, client layout", () => {
     expect(byStudio.html).toContain("Fermeture &lt;exceptionnelle&gt;");
   });
 
-  it("studio emails keep their layout; without a brand the client email keeps the earlier layout", () => {
+  it("no name in the profile: Bonjour,", () => {
+    const email = renderEmail(
+      eventOf("booking.created", createdPayload({ client: { profileId: "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f", name: null, email: "a@example.invalid", phone: null } })),
+      "client",
+      options,
+    );
+    expect(email.text).toContain("RENDEZ-VOUS\nRendez-vous confirmé\n\nBonjour,\n");
+  });
+
+    it("studio emails keep their layout; without a brand the client email keeps the earlier layout", () => {
     const studio = renderEmail(eventOf("booking.created", createdPayload()), "studio", options);
     expect(studio.html).not.toContain("header.jpg");
     expect(studio.text).toContain("Message automatique du système de réservation.");

@@ -42,7 +42,9 @@ describe("client emails: content matches the event, nothing internal", () => {
   it("booking.created", () => {
     const email = renderEmail(eventOf("booking.created", createdPayload()), "client", OPTIONS);
     expect(email.subject).toBe("Votre rendez-vous est confirmé");
-    expect(email.text).toContain("Bonjour Anna Client,");
+    // The first word of the profile name, as in offers emails.
+    expect(email.text).toContain("Bonjour Anna,");
+    expect(email.text).not.toContain("Anna Client,");
     expect(email.text.startsWith("Rendez-vous confirmé")).toBe(true);
     // Signed with the configured sender name only.
     expect(email.text.endsWith("À bientôt,\nСтефанія Бень")).toBe(true);
