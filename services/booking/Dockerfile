@@ -21,7 +21,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 COPY services/booking/package.json services/booking/
-RUN --mount=type=cache,target=/root/.npm npm ci
+RUN npm ci
 
 # --- Prisma Client generation + TypeScript build (no database needed)
 FROM deps AS build
@@ -42,7 +42,7 @@ COPY services/booking/package.json services/booking/
 # @prisma/client ("devOptional" in the lock file); npm keeps such packages
 # unless optional ones are omitted too. Only pg-cloudflare (unused on Node)
 # is otherwise affected.
-RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --omit=optional
+RUN npm ci --omit=dev --omit=optional
 
 # --- one-off migration task: Prisma CLI, migrations and the small migration
 # runner (privilege repair → migrate deploy → runtime grants); no API code.
