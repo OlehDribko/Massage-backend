@@ -19,6 +19,11 @@ import type { CreateSalesRequest, UpdateSaleRequest } from "./service-sale.schem
  * Owner's rules (2026-12-01): a sale starts today (Paris) or later; a sale
  * that has started cannot be changed, only ended (POST /:id/end); a sale
  * that has not started can be changed or deleted.
+ *
+ * A sale whose first date is today starts when it is written, not at 00:00
+ * (saleStartingNoEarlierThan): the part of the day already gone cannot be
+ * booked, so a sale ended early today does not block a new one from today,
+ * and stored periods of a service never overlap.
  */
 
 export type SaleStatus = "scheduled" | "active" | "finished";
@@ -28,6 +33,22 @@ export const salePeriodOf = (startsOn: LocalDate, endsOn: LocalDate, timeZone: s
   startsAt: localDateTimeToInstant(startsOn, 0, timeZone),
   endsAt: localDateTimeToInstant(addDays(endsOn, 1), 0, timeZone),
 });
+
+/**
+ * The period of a sale written at `now`: salePeriodOf, with the start moved
+ * to `now` when 00:00 of the first date has passed (a sale from today).
+ * Prices of slots still to come are the same; the overlap check and the
+ * stored period then cover only the part of the day not yet gone.
+ */
+export const saleStartingNoEarlierThan = (
+  startsOn: LocalDate,
+  endsOn: LocalDate,
+  timeZone: string,
+  now: Date,
+): { startsAt: Date; endsAt: Date } => {
+  const period = salePeriodOf(startsOn, endsOn, timeZone);
+  return period.startsAt.getTime() < now.getTime() ? { startsAt: now, endsAt: period.endsAt } : period;
+};
 
 /** Local dates of a sale: the date of its start and the date of its last moment. */
 export const saleDatesOf = (sale: { startsAt: Date; endsAt: Date }, timeZone: string): { startsOn: LocalDate; endsOn: LocalDate } => ({
@@ -104,8 +125,8 @@ export const createServiceSaleService = ({
   };
 
   /** Checks of the dates shared by create and change: the start today (Paris) or later, the end not before the start. */
-  const dateErrors = (startsOn: LocalDate, endsOn: LocalDate): FieldError[] => {
-    const today = localDateTimeOf(now(), timeZone).date;
+  const dateErrors = (startsOn: LocalDate, endsOn: LocalDate, current: Date): FieldError[] => {
+    const today = localDateTimeOf(current, timeZone).date;
     const errors: FieldError[] = [];
     if (daysBetween(today, startsOn) < 0) {
       errors.push({ field: ["startsOn"], message: `must be today (${today}) or later` });
@@ -182,15 +203,17 @@ export const createServiceSaleService = ({
       }
 
       const services = await lockServices(tx, request.items.map((item) => item.serviceId));
+      // One moment for the whole write: the date checks, the period and the timestamps.
+      const current = now();
       const errors = [
-        ...dateErrors(request.startsOn, request.endsOn),
+        ...dateErrors(request.startsOn, request.endsOn, current),
         ...request.items.flatMap((item, index) => priceErrors(services.get(item.serviceId), item.salePriceCents, ["items", index])),
       ];
       if (errors.length > 0) {
         throw invalid(errors);
       }
 
-      const period = salePeriodOf(request.startsOn, request.endsOn, timeZone);
+      const period = saleStartingNoEarlierThan(request.startsOn, request.endsOn, timeZone, current);
       const existing = await overlapping(tx, request.items.map((item) => item.serviceId), period);
       refuseOverlaps(
         existing.map((sale) => ({
@@ -201,7 +224,6 @@ export const createServiceSaleService = ({
         })),
       );
 
-      const current = now();
       const sales: ServiceSale[] = [];
       for (const item of request.items) {
         sales.push(
@@ -257,18 +279,19 @@ export const createServiceSaleService = ({
   const update = (admin: UserProfile, id: string, request: UpdateSaleRequest): Promise<SaleWriteResult> =>
     transaction(async (tx) => {
       const { sale, service } = await lockSale(tx, id);
-      if (sale.startsAt.getTime() <= now().getTime()) {
-        throw alreadyStarted(sale, now());
+      const moment = now();
+      if (sale.startsAt.getTime() <= moment.getTime()) {
+        throw alreadyStarted(sale, moment);
       }
       const current = saleDatesOf(sale, timeZone);
       const startsOn = request.startsOn ?? current.startsOn;
       const endsOn = request.endsOn ?? current.endsOn;
       const salePriceCents = request.salePriceCents ?? sale.salePriceCents;
-      const errors = [...dateErrors(startsOn, endsOn), ...priceErrors(service, salePriceCents, [])];
+      const errors = [...dateErrors(startsOn, endsOn, moment), ...priceErrors(service, salePriceCents, [])];
       if (errors.length > 0) {
         throw invalid(errors);
       }
-      const startsAt = request.startsOn === undefined ? sale.startsAt : salePeriodOf(startsOn, endsOn, timeZone).startsAt;
+      const startsAt = request.startsOn === undefined ? sale.startsAt : saleStartingNoEarlierThan(startsOn, endsOn, timeZone, moment).startsAt;
       const endsAt = request.endsOn === undefined ? sale.endsAt : salePeriodOf(startsOn, endsOn, timeZone).endsAt;
       if (
         startsAt.getTime() === sale.startsAt.getTime() &&
@@ -292,7 +315,7 @@ export const createServiceSaleService = ({
           startsAt,
           endsAt,
           updatedByProfileId: admin.id,
-          updatedAt: now(),
+          updatedAt: moment,
         },
       });
       return { sale: updated, changed: true };

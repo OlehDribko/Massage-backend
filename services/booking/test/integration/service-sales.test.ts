@@ -187,7 +187,8 @@ describe("creating sales: one period, several services, all or nothing", () => {
     expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "ServiceSale"`)).toBe(0);
     const today = await createSales({ startsOn: "2027-03-01", endsOn: "2027-03-01", items: [{ serviceId: tuina, salePriceCents: 6900 }] });
     expect(today.status).toBe(201);
-    expect(salesOf(today)[0]).toMatchObject({ status: "active", startsAt: "2027-02-28T23:00:00.000Z" });
+    // From today: it starts when it is created (07:00 Paris), not at 00:00.
+    expect(salesOf(today)[0]).toMatchObject({ status: "active", startsOn: "2027-03-01", startsAt: "2027-03-01T06:00:00.000Z" });
   });
 
   it("overlapping an existing sale of the service: 409 SALE_OVERLAP listing it, nothing created; adjacent periods are fine", async () => {
@@ -342,6 +343,84 @@ describe("managing a sale", () => {
   });
 });
 
+describe("a sale from today starts when it is written (a sale ended early today does not block a new one)", () => {
+  const catalogueSalesOf = async (serviceId: string) =>
+    z
+      .object({ service: z.object({ effectivePriceCents: z.number(), sales: z.array(z.object({ salePriceCents: z.number(), startsAt: z.string(), endsAt: z.string() })) }) })
+      .parse((await request(stack.app).get(`/api/services/${serviceId}`)).body).service;
+
+  it("ended today at 14:05, a new one from today at the same moment: 201, it starts at 14:05; slots still to come get the new price", async () => {
+    const ended = firstSaleId(await createSales({ startsOn: "2027-03-01", endsOn: "2027-03-10", items: [{ serviceId: tuina, salePriceCents: 6900 }] }));
+    stack.setNow(paris("2027-03-01", "14:05"));
+    await endSale(ended).expect(200);
+    // The same instant as the end: [startsAt, endsAt) periods only touch.
+    const created = await createSales({ startsOn: "2027-03-01", endsOn: "2027-03-05", items: [{ serviceId: tuina, salePriceCents: 7500 }] });
+    expect(created.status).toBe(201);
+    expect(salesOf(created)[0]).toMatchObject({
+      status: "active",
+      startsOn: "2027-03-01",
+      endsOn: "2027-03-05",
+      startsAt: paris("2027-03-01", "14:05"),
+      endsAt: paris("2027-03-06", "00:00"),
+      endedEarlyAt: null,
+    });
+    // The catalogue lists one sale, the new one, from the moment it was created.
+    expect(await catalogueSalesOf(tuina)).toEqual({
+      effectivePriceCents: 7500,
+      sales: [{ salePriceCents: 7500, startsAt: paris("2027-03-01", "14:05"), endsAt: paris("2027-03-06", "00:00") }],
+    });
+    // A visit later today and one in the period: the new sale price.
+    expect(await visitPriceOf(bookingIdOf(await book(users.clientA, tuina, paris("2027-03-01", "19:00"))))).toEqual({ priceCents: 7500, regularPriceCents: 8500, salePriceCents: 7500 });
+    expect(await visitPriceOf(bookingIdOf(await book(users.clientA, tuina, paris("2027-03-05", "19:00"))))).toMatchObject({ priceCents: 7500 });
+    expect(await visitPriceOf(bookingIdOf(await book(users.clientA, tuina, paris("2027-03-06", "09:00"))))).toMatchObject({ priceCents: 8500 });
+  });
+
+  it("a running sale (not ended) still blocks a new one from today: 409 naming it", async () => {
+    const running = firstSaleId(await createSales({ startsOn: "2027-03-01", endsOn: "2027-03-10", items: [{ serviceId: tuina, salePriceCents: 6900 }] }));
+    stack.setNow(paris("2027-03-01", "14:05"));
+    const overlap = await createSales({ startsOn: "2027-03-01", endsOn: "2027-03-01", items: [{ serviceId: tuina, salePriceCents: 7500 }] });
+    expect(overlap.status).toBe(409);
+    expect(overlap.body).toMatchObject({ code: "SALE_OVERLAP", saleConflicts: [{ itemIndex: 0, serviceId: tuina, sale: { id: running, startsOn: "2027-03-01", endsOn: "2027-03-10" } }] });
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "ServiceSale"`)).toBe(1);
+  });
+
+  it("a sale scheduled from tomorrow blocks a new one from tomorrow: 409", async () => {
+    const scheduled = firstSaleId(await createSales({ startsOn: "2027-03-02", endsOn: "2027-03-04", items: [{ serviceId: tuina, salePriceCents: 6900 }] }));
+    const overlap = await createSales({ startsOn: "2027-03-02", endsOn: "2027-03-02", items: [{ serviceId: tuina, salePriceCents: 7500 }] });
+    expect(overlap.status).toBe(409);
+    expect(overlap.body).toMatchObject({ code: "SALE_OVERLAP", saleConflicts: [{ serviceId: tuina, sale: { id: scheduled, startsOn: "2027-03-02" } }] });
+  });
+
+  it("PATCH of a scheduled sale to start today, after a sale ended early today: 200, it starts now", async () => {
+    const ended = firstSaleId(await createSales({ startsOn: "2027-03-01", endsOn: "2027-03-03", items: [{ serviceId: tuina, salePriceCents: 6900 }] }));
+    const scheduled = firstSaleId(await createSales({ startsOn: "2027-03-05", endsOn: "2027-03-08", items: [{ serviceId: tuina, salePriceCents: 7500 }] }));
+    stack.setNow(paris("2027-03-01", "14:05"));
+    expect((await patchSale(scheduled, { startsOn: "2027-03-01" })).body).toMatchObject({ code: "SALE_OVERLAP", saleConflicts: [{ sale: { id: ended } }] });
+    await endSale(ended).expect(200);
+    stack.setNow(paris("2027-03-01", "14:10"));
+    const moved = await patchSale(scheduled, { startsOn: "2027-03-01" });
+    expect(moved.status).toBe(200);
+    expect(moved.body).toMatchObject({ changed: true, sale: { status: "active", startsOn: "2027-03-01", endsOn: "2027-03-08", startsAt: paris("2027-03-01", "14:10") } });
+  });
+
+  it("PATCH of the end or the price only keeps startsAt", async () => {
+    const scheduled = firstSaleId(await createSales({ startsOn: "2027-03-05", endsOn: "2027-03-08", items: [{ serviceId: tuina, salePriceCents: 7500 }] }));
+    stack.setNow(paris("2027-03-01", "14:05"));
+    const changed = await patchSale(scheduled, { endsOn: "2027-03-09", salePriceCents: 7000 });
+    expect(changed.body).toMatchObject({ changed: true, sale: { startsOn: "2027-03-05", startsAt: paris("2027-03-05", "00:00"), endsOn: "2027-03-09", salePriceCents: 7000 } });
+  });
+
+  it("a new sale from today with no other: starts when created; the catalogue lists it once from that moment", async () => {
+    stack.setNow(paris("2027-03-01", "10:30"));
+    const created = await createSales({ startsOn: "2027-03-01", endsOn: "2027-03-02", items: [{ serviceId: tuina, salePriceCents: 6900 }] });
+    expect(salesOf(created)[0]).toMatchObject({ status: "active", startsOn: "2027-03-01", startsAt: paris("2027-03-01", "10:30") });
+    expect(await catalogueSalesOf(tuina)).toEqual({
+      effectivePriceCents: 6900,
+      sales: [{ salePriceCents: 6900, startsAt: paris("2027-03-01", "10:30"), endsAt: paris("2027-03-03", "00:00") }],
+    });
+  });
+});
+
 describe("public catalogue (compatible fields plus sales)", () => {
   it("no sale: regular price, nulls, empty sales", async () => {
     const response = await request(stack.app).get(`/api/services/${tuina}`);
@@ -363,7 +442,7 @@ describe("public catalogue (compatible fields plus sales)", () => {
       salePriceCents: 6900,
       saleEndsAt: "2027-03-02T23:00:00.000Z",
       sales: [
-        { salePriceCents: 6900, startsAt: "2027-02-28T23:00:00.000Z", endsAt: "2027-03-02T23:00:00.000Z" },
+        { salePriceCents: 6900, startsAt: "2027-03-01T06:00:00.000Z", endsAt: "2027-03-02T23:00:00.000Z" },
         { salePriceCents: 7500, startsAt: "2027-04-09T22:00:00.000Z", endsAt: "2027-04-12T22:00:00.000Z" },
       ],
     });
