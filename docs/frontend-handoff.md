@@ -64,9 +64,24 @@ POST /api/admin/schedule/closures { "dates": ["2027-03-10", "2027-03-11"] } → 
 - bookings — чинні записи цих дат, вони НЕ скасовані: покажи адміністратору список («ці клієнти мають записи — повідомте їх»), з посиланням на запис.
 - Автоматичного скасування немає; скасування — лише окремою дією POST /api/admin/bookings/{id}/cancel { "reason"?: "…" } → { booking, changed }.
 POST /api/admin/schedule/closures/reopen { "dates": [...] } → 200 { "timeZone", "days" } — прибирає лише закриття; після відкриття дата може лишатися без годин (effective.open=false), якщо її графік неробочий — так і покажи.
-Зміна годин (наявне, без змін): PUT /api/admin/schedule/days { "days": [ { "date", "intervals": [{start,end}] } | { "date", "closed": true } | { "date", "useWeekly": true } ] }
-→ 200 { timeZone, days } або 409 SCHEDULE_CONFLICT { conflicts: [{ bookingId, startsAt, endsAt, serviceName }] } (нічого не змінено).
-Закриття (closures) і «вихідний» (PUT days closed:true) — різні дії: перша не чіпає записів, друга відхиляється при записах (409).
+Зміна годин: PUT /api/admin/schedule/days { "days": [ { "date", "intervals": [{start,end}] } | { "date", "closed": true } | { "date", "useWeekly": true } ], "keepBookings"?: true }
+→ 200 { timeZone, days, bookings } або 409 SCHEDULE_CONFLICT { conflicts: [{ bookingId, startsAt, endsAt, serviceName }] } (нічого не змінено).
+Закриття (closures) і «вихідний» (PUT days closed:true) — різні дії: перша не чіпає записів і конфліктів не перевіряє, друга при записах спершу дає 409.
+
+2b. Зміна годин, коли на цей час уже є записи (з 2026-12-11) — ДВА КРОКИ, однаково для чотирьох запитів:
+  PUT /api/admin/schedule/weekly { intervals, keepBookings? }        → 200 { timeZone, weekly, exceptions, bookings }
+  PUT /api/admin/schedule/days { days, keepBookings? }               → 200 { timeZone, days, bookings }
+  PUT /api/admin/schedule/exceptions/{date} { closed: true | intervals, keepBookings? } → 200 { date, closed, intervals, bookings }
+  DELETE /api/admin/schedule/exceptions/{date}?keepBookings=true      → 200 { date, removed, bookings }  (лише параметр запиту, тіла немає;
+                                                                        інше значення, ніж true/false → 400 VALIDATION_FAILED)
+  Крок 1: запит без прапорця. Якщо записи опиняться поза годинами → 409 SCHEDULE_CONFLICT { conflicts }, нічого не збережено.
+          Покажи список («ці записи лишаться поза годинами — клієнтів треба повідомити») і кнопку «Зберегти все одно».
+  Крок 2: той самий запит із keepBookings: true → 200, графік збережено;
+          bookings: [{ bookingId, date, startsAt, endsAt, serviceName }] — записи поза годинами (як у closures), з посиланням на запис.
+  bookings у успішній відповіді цих чотирьох запитів є ЗАВЖДИ: порожній масив, коли таких записів немає.
+  Записи не змінюються (статус, час, ціна), листів клієнтам немає. Вони видні в календарі адміністратора; клієнт може їх скасувати
+  чи перенести на робочий час, адміністратор — скасувати. Нові години діють одразу: на неробочий час слотів немає.
+  Запис, уже залишений поза годинами, при кожній наступній зміні тієї самої дати знову з'являється в 409 і в bookings.
 
 2a. Блоки зайнятості (ручно зайнятий час: особиста зустріч, навчання) — лише адміністратор
 Блок = { id, title, note|null, start: "2027-03-03T14:00", end: "2027-03-03T15:00", startsAt, endsAt, createdAt, updatedAt }.
@@ -227,7 +242,12 @@ cancelled = закрита (помилкова / дубль / відкликан
    rescheduleUntil — остання мить, коли перенесення ще можливе, ВКЛЮЧНО (можна, поки now <= rescheduleUntil), за робочим часом:
    напр. запис у вівторок 09:00 → «до понеділка 17:00»; запис у вівторок 11:00 → «до вівторка 09:00».
    Він може змінитися, якщо студія змінить графік чи додасть блок: бери значення з останньої відповіді.
-   «Перенести до …» — включно; «Скасувати до …» (cancelUntil = startsAt) — виключно. Доступність кнопок і далі лише з allowedActions.
+   «Перенести до …» — включно; «Скасувати до …» — ТЕПЕР ТА САМА МИТЬ (cancelUntil = rescheduleUntil), теж включно.
+   Скасування клієнтом (з 2026-12-11): менш ніж за 2 робочі години до сеансу клієнт не може ні перенести, ні скасувати онлайн.
+   allowedActions.cancel = allowedActions.reschedule; після межі обидва false, POST …/cancel → 409 CANCELLATION_WINDOW_CLOSED
+   (код той самий, що й раніше для «сеанс почався»; новий не додано). Після межі показуй:
+   «Перенесення чи скасування вже недоступні — зв'яжіться з масажисткою» і контакти з конфігурації сайту.
+   Адміністратор скасовує, як і раніше, до початку сеансу. Доступність кнопок і далі лише з allowedActions.
 ```
 
 ## Дарувальник необов'язковий (гілка `feature/gift-card-optional-sender`)

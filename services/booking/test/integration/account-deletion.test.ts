@@ -232,7 +232,8 @@ describe("contact snapshot of a booking", () => {
     expect(view.deadlines).toEqual({
       // Two working hours before it (09:00–20:00 daily): Tuesday 09:00–10:00 and Monday 19:00–20:00.
       rescheduleUntil: paris("2027-03-01", "19:00"),
-      cancelUntil: startsAt,
+      // The same limit for cancelling online.
+      cancelUntil: paris("2027-03-01", "19:00"),
     });
 
     const cancelled = await request(stack.app).post(`/api/bookings/${bookingIdOf(created)}/cancel`).set(bearer(client.token)).send({});

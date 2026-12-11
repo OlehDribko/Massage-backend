@@ -3,7 +3,7 @@
   "info": {
     "title": "Massage booking API",
     "version": "1.0.0",
-    "description": "Booking API of the massage studio (modular monolith, one application). All payloads are JSON.\n\n## Try it out runs real operations\n\"Try it out\" sends real requests to **this server**, in the environment you opened the page from: bookings are created, profiles and schedules change, emails can be sent. Use test accounts and test data.\n\n## Sign-in happens in Firebase, not in this API\nGoogle, email/password and anonymous (guest) sign-in are done by the frontend with the **Firebase Authentication client SDK**. This API has no sign-in, sign-up or password routes. It only receives the resulting **Firebase ID token** in `Authorization: Bearer <token>` and verifies it on every request (signature, project, expiry, revocation, disabled account).\n\nTo try protected operations: obtain an ID token from your own Firebase session in the frontend (`await auth.currentUser.getIdToken()`), click **Authorize** and paste it. ID tokens expire after about an hour. The page does not keep the token after a reload. Never paste tokens of other people.\n\n## Who may do what\n- **Public** (no token): catalogue, availability, health, the marketing subscription form and its email links. A token sent to a public route is ignored.\n- **Guest**: Firebase anonymous session. Has a profile (`POST /api/me/sync`), sees and cancels own bookings, but **cannot book** (`BOOKING_NOT_READY` with `anonymous_session`).\n- **Registered client**: role `client`, not anonymous. To book or reschedule, the email must be verified and the profile needs a name and a phone (`bookingReadiness.blockers` lists what is missing).\n- **Gift card requests** (`POST /api/gift-card-requests`): the same profile requirements as booking (`GIFT_CARD_REQUEST_NOT_READY` with the same `blockers`); guests cannot submit.\n- **Administrator**: role `admin` (assigned by the owner with a command, never through the API), not anonymous, **verified email**. Only administrators use `/api/admin`; they do not book for themselves.\n- **Deleting the account** (`DELETE /api/me`): registered clients only, once nothing is pending (no booking that has not ended, no open gift card request). Afterwards the identity gets `403 ACCOUNT_DELETED` (or `401` once Firebase has deleted the user) everywhere.\n\nRoutes under `/api/me`, `/api/bookings`, `/api/gift-card-requests` and `/api/admin` exist only when Firebase is configured on the server; `/api/marketing` and `POST /api/me/marketing/subscription` only when marketing is enabled (otherwise `404 NOT_FOUND`).\n\n## Money\nInteger **euro cents**, currency `EUR` (8500 = 85,00 €).\n- **Seasonal sales** (\"Offre de saison\"): a lower price of one service for a period of Paris dates, inclusive (00:00 of the first date to 24:00 of the last; a sale from today starts when it is written). At most one sale of a service at any moment: a sale ended early today does not block a new one from today. Managed by the admin (`/api/admin/service-sales`).\n- **The price is fixed when the booking is created**: if a sale existing at that moment covers the visit's start, the booking gets the sale price, otherwise the regular price. It is stored in the booking; rescheduling and later changes of sales (created, changed, ended, deleted) or of the catalogue never change it. Booking views: `service.priceCents` (what the visit costs), `service.regularPriceCents` (regular price when booked; show it crossed out when a sale applies), `service.salePriceCents` (the sale price applied, or `null`). Emails use the booking's price.\n- Catalogue: `priceCents` — regular price; `effectivePriceCents`, `salePriceCents`, `saleEndsAt` — for a visit starting **now** (`salePriceCents` and `saleEndsAt` only while a sale is active, otherwise `null`; exactly at `saleEndsAt` the regular price applies); `sales` — active and upcoming sales within the booking horizon, to show the price of the chosen day.\n- Prices in requests are not accepted.\n\n## Time\n- Requests: instants in ISO 8601 **with an offset** (`2027-03-02T08:00:00Z` or `2027-03-02T09:00:00+01:00`). Responses: UTC (`…Z`).\n- Business time zone: **Europe/Paris** (summer and winter time). Local dates are `YYYY-MM-DD`, local times `HH:MM`.\n- One minimum break of **15 minutes** between two sessions.\n- **Grid of starts:** every 15 minutes from the start of a free stretch: the start of a working interval, or the end of the previous session plus the break. The session must fit in the working interval (the break after the last session need not).\n- **Latest start 19:00** local time (inclusive).\n- **Working time** = the working intervals of the schedule (weekly rules or the exception of a date) minus closed dates and calendar blocks. Nights, non-working hours, days off and closed dates do not count; other clients' bookings do not reduce it.\n- A new start (booking or rescheduling) needs at least **2 h of working time** between now and the start (exactly 2 h is enough; otherwise `SLOT_UNAVAILABLE` `too_soon`) and must be before the end of the local day **today + 45 days**. Example with a 09:00–19:00 schedule: at 18:00 the earliest start is 10:00 the next working day.\n- **Rescheduling** by the client follows **the same rule**: allowed while the current start could still be booked as a new one, i.e. at least **2 h of working time** remain before it (exactly 2 h is enough). `deadlines.rescheduleUntil` is the last such moment, **inclusive** (possible while now ≤ it); `deadlines.cancelUntil` is exclusive (now < it). The service and the agreed price stay.\n- **Cancelling** (client or admin) only **before the start**.\n\n## Idempotency-Key\nRequired on `POST /api/bookings`, `POST /api/gift-card-requests` and `POST /api/admin/schedule/blocks` (the same rules; below for bookings; for blocks see that operation): 8–128 characters `[A-Za-z0-9_-]` (a UUID fits), one per booking attempt of the client. A repeat with the same key and the same request returns the original booking (`200`, header `Idempotent-Replayed: true`) with its original price, even after a sale has ended; no second booking or event. The same key with a different request is `422 IDEMPOTENCY_KEY_REUSED`. Rescheduling and cancelling are idempotent without a key: a repeat answers `changed: false`.\n\n## Email status\nBooking emails are separate from the booking status. `accepted` means **accepted by the email provider for sending, not delivered to the mailbox**. A failed email never cancels or changes the booking.\n\n## retryAfterSeconds\n- In errors (also the `Retry-After` header, and in the message): `AUTH_UNAVAILABLE` (5 s), `CALENDAR_BUSY` (2 s), `ACCOUNT_DELETION_BUSY` (2 s), `GIFT_CARD_REQUEST_BUSY` (2 s), `GIFT_CARD_REQUEST_LIMIT_REACHED` (until the oldest of the client's requests of the last 24 h is 24 h old), `CONFIRMATION_EMAIL_NOT_SENT`: the remaining resend block of the address after a provider rate limit (until the provider's Retry-After, or 10 minutes), otherwise 60 s. A retry before that sends nothing and answers `no_action`.\n- In `POST /api/me/marketing/subscription` with `outcome: \"no_action\"`: seconds until \"send again\" may send a new confirmation email (10-minute interval after a sent email; after a provider rate limit, until the provider's Retry-After).\n\n## Errors\n`{ \"message\": \"…\", \"code\": \"…\" }` plus fields of some codes (`errors`, `blockers`, `reason`, `retryAfterSeconds`, `currentConsentTextVersion`, `conflicts`, `activeBookings`, `openGiftCardRequests`, `saleConflicts`, `saleStatus`, `campaignStatus`, `missingSettings`, `providerCode`). Unknown fields in request bodies are rejected (`400 VALIDATION_FAILED`). Malformed JSON: `400 INVALID_JSON`; body over 16 kB: `413 PAYLOAD_TOO_LARGE`; unknown route: `404 NOT_FOUND`."
+    "description": "Booking API of the massage studio (modular monolith, one application). All payloads are JSON.\n\n## Try it out runs real operations\n\"Try it out\" sends real requests to **this server**, in the environment you opened the page from: bookings are created, profiles and schedules change, emails can be sent. Use test accounts and test data.\n\n## Sign-in happens in Firebase, not in this API\nGoogle, email/password and anonymous (guest) sign-in are done by the frontend with the **Firebase Authentication client SDK**. This API has no sign-in, sign-up or password routes. It only receives the resulting **Firebase ID token** in `Authorization: Bearer <token>` and verifies it on every request (signature, project, expiry, revocation, disabled account).\n\nTo try protected operations: obtain an ID token from your own Firebase session in the frontend (`await auth.currentUser.getIdToken()`), click **Authorize** and paste it. ID tokens expire after about an hour. The page does not keep the token after a reload. Never paste tokens of other people.\n\n## Who may do what\n- **Public** (no token): catalogue, availability, health, the marketing subscription form and its email links. A token sent to a public route is ignored.\n- **Guest**: Firebase anonymous session. Has a profile (`POST /api/me/sync`), sees and cancels own bookings, but **cannot book** (`BOOKING_NOT_READY` with `anonymous_session`).\n- **Registered client**: role `client`, not anonymous. To book or reschedule, the email must be verified and the profile needs a name and a phone (`bookingReadiness.blockers` lists what is missing).\n- **Gift card requests** (`POST /api/gift-card-requests`): the same profile requirements as booking (`GIFT_CARD_REQUEST_NOT_READY` with the same `blockers`); guests cannot submit.\n- **Administrator**: role `admin` (assigned by the owner with a command, never through the API), not anonymous, **verified email**. Only administrators use `/api/admin`; they do not book for themselves.\n- **Deleting the account** (`DELETE /api/me`): registered clients only, once nothing is pending (no booking that has not ended, no open gift card request). Afterwards the identity gets `403 ACCOUNT_DELETED` (or `401` once Firebase has deleted the user) everywhere.\n\nRoutes under `/api/me`, `/api/bookings`, `/api/gift-card-requests` and `/api/admin` exist only when Firebase is configured on the server; `/api/marketing` and `POST /api/me/marketing/subscription` only when marketing is enabled (otherwise `404 NOT_FOUND`).\n\n## Money\nInteger **euro cents**, currency `EUR` (8500 = 85,00 €).\n- **Seasonal sales** (\"Offre de saison\"): a lower price of one service for a period of Paris dates, inclusive (00:00 of the first date to 24:00 of the last; a sale from today starts when it is written). At most one sale of a service at any moment: a sale ended early today does not block a new one from today. Managed by the admin (`/api/admin/service-sales`).\n- **The price is fixed when the booking is created**: if a sale existing at that moment covers the visit's start, the booking gets the sale price, otherwise the regular price. It is stored in the booking; rescheduling and later changes of sales (created, changed, ended, deleted) or of the catalogue never change it. Booking views: `service.priceCents` (what the visit costs), `service.regularPriceCents` (regular price when booked; show it crossed out when a sale applies), `service.salePriceCents` (the sale price applied, or `null`). Emails use the booking's price.\n- Catalogue: `priceCents` — regular price; `effectivePriceCents`, `salePriceCents`, `saleEndsAt` — for a visit starting **now** (`salePriceCents` and `saleEndsAt` only while a sale is active, otherwise `null`; exactly at `saleEndsAt` the regular price applies); `sales` — active and upcoming sales within the booking horizon, to show the price of the chosen day.\n- Prices in requests are not accepted.\n\n## Time\n- Requests: instants in ISO 8601 **with an offset** (`2027-03-02T08:00:00Z` or `2027-03-02T09:00:00+01:00`). Responses: UTC (`…Z`).\n- Business time zone: **Europe/Paris** (summer and winter time). Local dates are `YYYY-MM-DD`, local times `HH:MM`.\n- One minimum break of **15 minutes** between two sessions.\n- **Grid of starts:** every 15 minutes from the start of a free stretch: the start of a working interval, or the end of the previous session plus the break. The session must fit in the working interval (the break after the last session need not).\n- **Latest start 19:00** local time (inclusive).\n- **Working time** = the working intervals of the schedule (weekly rules or the exception of a date) minus closed dates and calendar blocks. Nights, non-working hours, days off and closed dates do not count; other clients' bookings do not reduce it.\n- A new start (booking or rescheduling) needs at least **2 h of working time** between now and the start (exactly 2 h is enough; otherwise `SLOT_UNAVAILABLE` `too_soon`) and must be before the end of the local day **today + 45 days**. Example with a 09:00–19:00 schedule: at 18:00 the earliest start is 10:00 the next working day.\n- **Rescheduling** by the client follows **the same rule**: allowed while the current start could still be booked as a new one, i.e. at least **2 h of working time** remain before it (exactly 2 h is enough). `deadlines.rescheduleUntil` is the last such moment, **inclusive** (possible while now ≤ it). The service and the agreed price stay.\n- **Cancelling by the client** closes **at the same moment** as rescheduling: `deadlines.cancelUntil` = `deadlines.rescheduleUntil`, inclusive; later `409 CANCELLATION_WINDOW_CLOSED` (the site then shows the studio's contacts). **Cancelling by the admin**: any time **before the start**.\n\n## Idempotency-Key\nRequired on `POST /api/bookings`, `POST /api/gift-card-requests` and `POST /api/admin/schedule/blocks` (the same rules; below for bookings; for blocks see that operation): 8–128 characters `[A-Za-z0-9_-]` (a UUID fits), one per booking attempt of the client. A repeat with the same key and the same request returns the original booking (`200`, header `Idempotent-Replayed: true`) with its original price, even after a sale has ended; no second booking or event. The same key with a different request is `422 IDEMPOTENCY_KEY_REUSED`. Rescheduling and cancelling are idempotent without a key: a repeat answers `changed: false`.\n\n## Email status\nBooking emails are separate from the booking status. `accepted` means **accepted by the email provider for sending, not delivered to the mailbox**. A failed email never cancels or changes the booking.\n\n## retryAfterSeconds\n- In errors (also the `Retry-After` header, and in the message): `AUTH_UNAVAILABLE` (5 s), `CALENDAR_BUSY` (2 s), `ACCOUNT_DELETION_BUSY` (2 s), `GIFT_CARD_REQUEST_BUSY` (2 s), `GIFT_CARD_REQUEST_LIMIT_REACHED` (until the oldest of the client's requests of the last 24 h is 24 h old), `CONFIRMATION_EMAIL_NOT_SENT`: the remaining resend block of the address after a provider rate limit (until the provider's Retry-After, or 10 minutes), otherwise 60 s. A retry before that sends nothing and answers `no_action`.\n- In `POST /api/me/marketing/subscription` with `outcome: \"no_action\"`: seconds until \"send again\" may send a new confirmation email (10-minute interval after a sent email; after a provider rate limit, until the provider's Retry-After).\n\n## Errors\n`{ \"message\": \"…\", \"code\": \"…\" }` plus fields of some codes (`errors`, `blockers`, `reason`, `retryAfterSeconds`, `currentConsentTextVersion`, `conflicts`, `activeBookings`, `openGiftCardRequests`, `saleConflicts`, `saleStatus`, `campaignStatus`, `missingSettings`, `providerCode`). Unknown fields in request bodies are rejected (`400 VALIDATION_FAILED`). Malformed JSON: `400 INVALID_JSON`; body over 16 kB: `413 PAYLOAD_TOO_LARGE`; unknown route: `404 NOT_FOUND`."
   },
   "servers": [
     {
@@ -2210,7 +2210,7 @@
                     "createdAt": "2027-03-01T07:00:00.000Z",
                     "deadlines": {
                       "rescheduleUntil": "2027-03-01T17:30:00.000Z",
-                      "cancelUntil": "2027-03-02T08:00:00.000Z"
+                      "cancelUntil": "2027-03-01T17:30:00.000Z"
                     },
                     "notification": {
                       "event": "created",
@@ -2270,7 +2270,7 @@
                     "createdAt": "2027-03-01T07:00:00.000Z",
                     "deadlines": {
                       "rescheduleUntil": "2027-03-01T17:30:00.000Z",
-                      "cancelUntil": "2027-03-02T08:00:00.000Z"
+                      "cancelUntil": "2027-03-01T17:30:00.000Z"
                     },
                     "notification": {
                       "event": "created",
@@ -2558,7 +2558,7 @@
                       "createdAt": "2027-03-01T07:00:00.000Z",
                       "deadlines": {
                         "rescheduleUntil": "2027-03-01T17:30:00.000Z",
-                        "cancelUntil": "2027-03-02T08:00:00.000Z"
+                        "cancelUntil": "2027-03-01T17:30:00.000Z"
                       },
                       "notification": {
                         "event": "created",
@@ -2736,7 +2736,7 @@
                     "createdAt": "2027-03-01T07:00:00.000Z",
                     "deadlines": {
                       "rescheduleUntil": "2027-03-01T17:30:00.000Z",
-                      "cancelUntil": "2027-03-02T08:00:00.000Z"
+                      "cancelUntil": "2027-03-01T17:30:00.000Z"
                     },
                     "notification": {
                       "event": "created",
@@ -2958,7 +2958,7 @@
                     "createdAt": "2027-03-01T07:00:00.000Z",
                     "deadlines": {
                       "rescheduleUntil": "2027-03-01T17:30:00.000Z",
-                      "cancelUntil": "2027-03-02T08:00:00.000Z"
+                      "cancelUntil": "2027-03-01T17:30:00.000Z"
                     },
                     "notification": {
                       "event": "created",
@@ -3165,7 +3165,7 @@
           "Bookings"
         ],
         "summary": "Cancel an own booking",
-        "description": "Any time before the start. Body empty or `{}`. Frees the time; the booking stays in the history. A repeat answers `changed: false`. Owner only (guests included).",
+        "description": "While at least 2 h of working time remain before the start: the same limit as rescheduling (until `deadlines.cancelUntil` = `deadlines.rescheduleUntil`, inclusive); later `409 CANCELLATION_WINDOW_CLOSED`. Body empty or `{}`. Frees the time; the booking stays in the history. A repeat answers `changed: false` (also after the limit). Owner only (guests included).",
         "security": [
           {
             "firebaseIdToken": []
@@ -3373,7 +3373,7 @@
             }
           },
           "409": {
-            "description": "Already started",
+            "description": "Less than 2 working hours before the start",
             "content": {
               "application/json": {
                 "schema": {
@@ -3382,7 +3382,7 @@
                 "examples": {
                   "CANCELLATION_WINDOW_CLOSED": {
                     "value": {
-                      "message": "A booking can be cancelled only before it starts",
+                      "message": "A booking can be cancelled online only while at least 2 working hours remain before it",
                       "code": "CANCELLATION_WINDOW_CLOSED"
                     }
                   }
@@ -3924,7 +3924,7 @@
           "Admin: schedule"
         ],
         "summary": "Replace the whole weekly schedule",
-        "description": "All weekly intervals at once (days without intervals are days off). Per weekday at most 6 intervals that must not overlap; start before end. Refused if an active booking would fall outside the working hours (`409 SCHEDULE_CONFLICT` lists them). Dates with an exception keep it. Verified administrator only.",
+        "description": "All weekly intervals at once (days without intervals are days off). Per weekday at most 6 intervals that must not overlap; start before end. Dates with an exception keep it. If an active booking (not yet ended) of a changed date would fall outside the new working hours: without `keepBookings` the change is refused (`409 SCHEDULE_CONFLICT` lists them, nothing saved); the same request with `keepBookings: true` saves it and lists them in `bookings` (always present, [] when none). The bookings stay valid as they are (no change, no event, no email); the new hours apply to new bookings and moves at once. A booking left outside is listed again by every later change of its date. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -3964,6 +3964,9 @@
                       ],
                       "additionalProperties": false
                     }
+                  },
+                  "keepBookings": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -3983,18 +3986,19 @@
                     "start": "14:00",
                     "end": "20:30"
                   }
-                ]
+                ],
+                "keepBookings": true
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "The new schedule",
+            "description": "The new schedule, with the bookings left outside",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schedule"
+                  "$ref": "#/components/schemas/ScheduleChangeResult"
                 },
                 "example": {
                   "timeZone": "Europe/Paris",
@@ -4015,6 +4019,15 @@
                       "date": "2027-03-08",
                       "closed": true,
                       "intervals": []
+                    }
+                  ],
+                  "bookings": [
+                    {
+                      "bookingId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                      "date": "2027-03-08",
+                      "startsAt": "2027-03-08T09:00:00.000Z",
+                      "endsAt": "2027-03-08T10:00:00.000Z",
+                      "serviceName": "Massage example"
                     }
                   ]
                 }
@@ -4441,7 +4454,7 @@
           "Admin: schedule"
         ],
         "summary": "Set the hours of several dates at once (a week, a month)",
-        "description": "1–62 dates, each at most once: `{ \"date\", \"closed\": true }` for a day off, `{ \"date\", \"intervals\": [...] }` (1–6, not overlapping) for own working hours (different on each date if needed), or `{ \"date\", \"useWeekly\": true }` to go back to the weekly rule. All or nothing: refused as a whole if an active booking of any of these dates would fall outside (`409 SCHEDULE_CONFLICT` lists them). Returns the hours now in effect on these dates. Verified administrator only.",
+        "description": "1–62 dates, each at most once: `{ \"date\", \"closed\": true }` for a day off, `{ \"date\", \"intervals\": [...] }` (1–6, not overlapping) for own working hours (different on each date if needed), or `{ \"date\", \"useWeekly\": true }` to go back to the weekly rule. All or nothing. If an active booking (not yet ended) of a changed date would fall outside the new working hours: without `keepBookings` the change is refused (`409 SCHEDULE_CONFLICT` lists them, nothing saved); the same request with `keepBookings: true` saves it and lists them in `bookings` (always present, [] when none). The bookings stay valid as they are (no change, no event, no email); the new hours apply to new bookings and moves at once. A booking left outside is listed again by every later change of its date. Returns the hours now in effect on these dates. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -4532,6 +4545,9 @@
                         }
                       ]
                     }
+                  },
+                  "keepBookings": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -4562,18 +4578,19 @@
                     "date": "2027-03-03",
                     "useWeekly": true
                   }
-                ]
+                ],
+                "keepBookings": true
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Hours now in effect on these dates",
+            "description": "Hours now in effect on these dates, with the bookings left outside",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ScheduleDays"
+                  "$ref": "#/components/schemas/ScheduleDaysChangeResult"
                 },
                 "example": {
                   "timeZone": "Europe/Paris",
@@ -4657,7 +4674,8 @@
                         }
                       ]
                     }
-                  ]
+                  ],
+                  "bookings": []
                 }
               }
             }
@@ -10635,7 +10653,7 @@
           "Admin: schedule"
         ],
         "summary": "Set the hours of one date",
-        "description": "`{ \"closed\": true }` for a day off, or `{ \"intervals\": [...] }` (1–6, not overlapping) for own working hours that replace the weekly rule on that date. Refused if an active booking would fall outside (`409 SCHEDULE_CONFLICT`). Verified administrator only.",
+        "description": "`{ \"closed\": true }` for a day off, or `{ \"intervals\": [...] }` (1–6, not overlapping) for own working hours that replace the weekly rule on that date. If an active booking (not yet ended) of a changed date would fall outside the new working hours: without `keepBookings` the change is refused (`409 SCHEDULE_CONFLICT` lists them, nothing saved); the same request with `keepBookings: true` saves it and lists them in `bookings` (always present, [] when none). The bookings stay valid as they are (no change, no event, no email); the new hours apply to new bookings and moves at once. A booking left outside is listed again by every later change of its date. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -10666,6 +10684,9 @@
                       "closed": {
                         "type": "boolean",
                         "const": true
+                      },
+                      "keepBookings": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -10698,6 +10719,9 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "keepBookings": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -10708,31 +10732,31 @@
                 ]
               },
               "example": {
-                "intervals": [
-                  {
-                    "start": "10:00",
-                    "end": "14:00"
-                  }
-                ]
+                "closed": true,
+                "keepBookings": true
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "The exception",
+            "description": "The exception, with the bookings left outside",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ScheduleException"
+                  "$ref": "#/components/schemas/ScheduleExceptionChangeResult"
                 },
                 "example": {
                   "date": "2027-03-08",
-                  "closed": false,
-                  "intervals": [
+                  "closed": true,
+                  "intervals": [],
+                  "bookings": [
                     {
-                      "start": "10:00",
-                      "end": "14:00"
+                      "bookingId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                      "date": "2027-03-08",
+                      "startsAt": "2027-03-08T09:00:00.000Z",
+                      "endsAt": "2027-03-08T10:00:00.000Z",
+                      "serviceName": "Massage example"
                     }
                   ]
                 }
@@ -10905,7 +10929,7 @@
           "Admin: schedule"
         ],
         "summary": "Back to the weekly rule for one date",
-        "description": "Also checked for conflicts with active bookings. `removed: false` when there was no exception. Verified administrator only.",
+        "description": "`removed: false` when there was no exception. If an active booking (not yet ended) of a changed date would fall outside the new working hours: without `keepBookings` the change is refused (`409 SCHEDULE_CONFLICT` lists them, nothing saved); the same request with `keepBookings: true` saves it and lists them in `bookings` (always present, [] when none). The bookings stay valid as they are (no change, no event, no email); the new hours apply to new bookings and moves at once. A booking left outside is listed again by every later change of its date. Here `keepBookings` is a query parameter (no body): `?keepBookings=true`; other values than true/false → `400 VALIDATION_FAILED`. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -10922,39 +10946,48 @@
               "format": "date"
             },
             "example": "2027-03-08"
+          },
+          {
+            "name": "keepBookings",
+            "in": "query",
+            "required": false,
+            "description": "true: save even if active bookings are left outside the weekly hours of the date (listed in `bookings`). Default false",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "example": "true"
           }
         ],
         "responses": {
           "200": {
-            "description": "Removed",
+            "description": "Removed, with the bookings left outside",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "date": {
-                      "type": "string",
-                      "format": "date"
-                    },
-                    "removed": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "date",
-                    "removed"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "#/components/schemas/ScheduleExceptionRemoved"
                 },
                 "example": {
                   "date": "2027-03-08",
-                  "removed": true
+                  "removed": true,
+                  "bookings": [
+                    {
+                      "bookingId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                      "date": "2027-03-08",
+                      "startsAt": "2027-03-08T09:00:00.000Z",
+                      "endsAt": "2027-03-08T10:00:00.000Z",
+                      "serviceName": "Massage example"
+                    }
+                  ]
                 }
               }
             }
           },
           "400": {
-            "description": "Invalid date",
+            "description": "Invalid date or keepBookings",
             "content": {
               "application/json": {
                 "schema": {
@@ -10968,7 +11001,7 @@
                       "errors": [
                         {
                           "field": [
-                            "date"
+                            "keepBookings"
                           ],
                           "message": "Invalid input"
                         }
@@ -11633,7 +11666,7 @@
           "Admin: bookings"
         ],
         "summary": "Cancel a booking (studio)",
-        "description": "Before its start; the reason (optional, 1–500 characters) is shown to the client in the email. A repeat answers `changed: false`. Administrators cannot reschedule. Verified administrator only.",
+        "description": "Before its start (the client's 2-working-hour limit does not apply); the reason (optional, 1–500 characters) is shown to the client in the email. A repeat answers `changed: false`. Administrators cannot reschedule. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -14352,7 +14385,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "Cancelling is possible while now is strictly before this moment (= startsAt); null when cancelled"
+                "description": "Last moment at which the client can cancel online, INCLUSIVE (possible while now <= it): the same instant as rescheduleUntil (2 working hours before startsAt). Exact instant, UTC; null when cancelled"
               }
             },
             "required": [
@@ -16233,6 +16266,111 @@
         ],
         "additionalProperties": false
       },
+      "ScheduleChangeResult": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string",
+            "const": "Europe/Paris"
+          },
+          "weekly": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "weekday": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 7,
+                  "description": "ISO weekday, 1 = Monday … 7 = Sunday"
+                },
+                "start": {
+                  "type": "string",
+                  "description": "Local time of the studio, HH:MM (00:00–24:00)",
+                  "examples": [
+                    "09:00"
+                  ]
+                },
+                "end": {
+                  "type": "string",
+                  "description": "Local time of the studio, HH:MM (00:00–24:00)",
+                  "examples": [
+                    "09:00"
+                  ]
+                }
+              },
+              "required": [
+                "weekday",
+                "start",
+                "end"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleException"
+            },
+            "description": "Exceptions from today on"
+          },
+          "bookings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bookingId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+                  "examples": [
+                    "2027-03-02"
+                  ]
+                },
+                "startsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "endsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "serviceName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bookingId",
+                "date",
+                "startsAt",
+                "endsAt",
+                "serviceName"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Always present. Active bookings (not yet ended) of the changed dates left outside the new working hours (only with keepBookings; [] otherwise or when none): they stay valid, unchanged, and no email is sent; contact the clients"
+          }
+        },
+        "required": [
+          "timeZone",
+          "weekly",
+          "exceptions",
+          "bookings"
+        ],
+        "additionalProperties": false
+      },
       "ScheduleException": {
         "type": "object",
         "properties": {
@@ -16279,6 +16417,175 @@
           "date",
           "closed",
           "intervals"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduleExceptionChangeResult": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+            "examples": [
+              "2027-03-02"
+            ]
+          },
+          "closed": {
+            "type": "boolean"
+          },
+          "intervals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "type": "string",
+                  "description": "Local time of the studio, HH:MM (00:00–24:00)",
+                  "examples": [
+                    "09:00"
+                  ]
+                },
+                "end": {
+                  "type": "string",
+                  "description": "Local time of the studio, HH:MM (00:00–24:00)",
+                  "examples": [
+                    "09:00"
+                  ]
+                }
+              },
+              "required": [
+                "start",
+                "end"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "bookings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bookingId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+                  "examples": [
+                    "2027-03-02"
+                  ]
+                },
+                "startsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "endsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "serviceName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bookingId",
+                "date",
+                "startsAt",
+                "endsAt",
+                "serviceName"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Always present. Active bookings (not yet ended) of the changed dates left outside the new working hours (only with keepBookings; [] otherwise or when none): they stay valid, unchanged, and no email is sent; contact the clients"
+          }
+        },
+        "required": [
+          "date",
+          "closed",
+          "intervals",
+          "bookings"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduleExceptionRemoved": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+            "examples": [
+              "2027-03-02"
+            ]
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "false when the date had no exception"
+          },
+          "bookings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bookingId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+                  "examples": [
+                    "2027-03-02"
+                  ]
+                },
+                "startsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "endsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "serviceName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bookingId",
+                "date",
+                "startsAt",
+                "endsAt",
+                "serviceName"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Always present. Active bookings (not yet ended) of the changed dates left outside the new working hours (only with keepBookings; [] otherwise or when none): they stay valid, unchanged, and no email is sent; contact the clients"
+          }
+        },
+        "required": [
+          "date",
+          "removed",
+          "bookings"
         ],
         "additionalProperties": false
       },
@@ -16444,6 +16751,75 @@
         "required": [
           "timeZone",
           "days"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduleDaysChangeResult": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string",
+            "const": "Europe/Paris"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleDay"
+            }
+          },
+          "bookings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bookingId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+                  "examples": [
+                    "2027-03-02"
+                  ]
+                },
+                "startsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "endsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "serviceName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bookingId",
+                "date",
+                "startsAt",
+                "endsAt",
+                "serviceName"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Always present. Active bookings (not yet ended) of the changed dates left outside the new working hours (only with keepBookings; [] otherwise or when none): they stay valid, unchanged, and no email is sent; contact the clients"
+          }
+        },
+        "required": [
+          "timeZone",
+          "days",
+          "bookings"
         ],
         "additionalProperties": false
       },

@@ -75,7 +75,7 @@ export const checkStart = async (
 ): Promise<StartCheck> => {
   const working = await loadWindowWorkingTime(tx, now, rules);
   const window = bookingWindow(now, rules, working);
-  // The same predicate as rescheduleAllowed (bookings/booking.rules.ts).
+  // The same predicate as clientChangeAllowed (bookings/booking.rules.ts).
   if (!leadTimeMet(now, startsAt, working, rules.minLeadWorkingMinutes)) {
     return { ok: false, reason: "too_soon" };
   }

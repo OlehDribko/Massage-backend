@@ -352,7 +352,7 @@ describe("schedule and availability", () => {
     expect(await slotsOn(serviceId, "2027-03-07")).toEqual([]); // Sunday: no weekly interval
 
     const closed = await request(stack.app).put("/api/admin/schedule/exceptions/2027-03-03").set(asAdmin()).send({ closed: true });
-    expect(closed.body).toEqual({ date: "2027-03-03", closed: true, intervals: [] });
+    expect(closed.body).toEqual({ date: "2027-03-03", closed: true, intervals: [], bookings: [] });
     expect(await slotsOn(serviceId, "2027-03-03")).toEqual([]);
 
     await request(stack.app).put("/api/admin/schedule/exceptions/2027-03-07").set(asAdmin()).send({ intervals: [{ start: "10:00", end: "11:30" }] }).expect(200);
@@ -635,7 +635,7 @@ describe("rescheduling", () => {
     // 14:00–19:00 is working time: the last moment is 17:00, exact, in the client view.
     const limit = paris("2027-03-02", "17:00");
     const own = await request(stack.app).get(`/api/bookings/${id}`).set(bearer(users.clientA));
-    expect(own.body).toMatchObject({ booking: { deadlines: { rescheduleUntil: limit, cancelUntil: startsAt }, allowedActions: { reschedule: true } } });
+    expect(own.body).toMatchObject({ booking: { deadlines: { rescheduleUntil: limit, cancelUntil: limit }, allowedActions: { reschedule: true, cancel: true } } });
 
     // One minute after the limit: closed, and a new booking at 19:00 would be too soon as well.
     stack.setNow(new Date(Date.parse(limit) + 60_000).toISOString());
@@ -643,7 +643,7 @@ describe("rescheduling", () => {
     expect(late.status).toBe(409);
     expect(late.body).toMatchObject({ code: "RESCHEDULE_WINDOW_CLOSED" });
     expect((await request(stack.app).get(`/api/bookings/${id}`).set(bearer(users.clientA))).body).toMatchObject({
-      booking: { deadlines: { rescheduleUntil: limit }, allowedActions: { reschedule: false, cancel: true } },
+      booking: { deadlines: { rescheduleUntil: limit, cancelUntil: limit }, allowedActions: { reschedule: false, cancel: false } },
     });
     expect((await book(users.clientB, serviceId, paris("2027-03-02", "19:00"))).body).toMatchObject({ reason: "too_soon" });
 
@@ -689,32 +689,100 @@ describe("rescheduling", () => {
 });
 
 describe("cancelling", () => {
-  it("client: any time before the start (even a minute before), never from the start on; repeats add nothing", async () => {
+  /** The client's view of a booking: its limits and allowed actions. */
+  const clientLimits = async (token: string, id: string) =>
+    z
+      .object({
+        booking: z.object({
+          deadlines: z.object({ rescheduleUntil: z.string().nullable(), cancelUntil: z.string().nullable() }),
+          allowedActions: z.object({ reschedule: z.boolean(), cancel: z.boolean() }),
+        }),
+      })
+      .parse((await request(stack.app).get(`/api/bookings/${id}`).set(bearer(token))).body).booking;
+
+  it("client: while at least 2 working hours remain, the reschedule limit (inclusive); after it 409; repeats add nothing", async () => {
     const serviceId = await createService();
     await setWeekly();
-    const startsAt = paris("2027-03-02", "19:00");
-    const late = bookingIdOf(await book(users.clientA, serviceId, startsAt));
-    const started = bookingIdOf(await book(users.clientB, serviceId, paris("2027-03-02", "09:00")));
+    // 19:00 each day; 14:00–21:00 is working time, so every limit is 17:00 of the same day.
+    const early = bookingIdOf(await book(users.clientA, serviceId, paris("2027-03-02", "19:00")));
+    const exact = bookingIdOf(await book(users.clientB, serviceId, paris("2027-03-03", "19:00")));
+    const late = bookingIdOf(await book(users.clientA, serviceId, paris("2027-03-04", "19:00")));
 
-    stack.setNow(new Date(Date.parse(startsAt) - 60_000).toISOString());
-    const cancelled = await cancel(users.clientA, late);
+    // 2 h 01 min of working time before the start: 200.
+    stack.setNow(paris("2027-03-02", "16:59"));
+    expect(await clientLimits(users.clientA, early)).toEqual({
+      deadlines: { rescheduleUntil: paris("2027-03-02", "17:00"), cancelUntil: paris("2027-03-02", "17:00") },
+      allowedActions: { reschedule: true, cancel: true },
+    });
+    const cancelled = await cancel(users.clientA, early);
     expect(cancelled.status).toBe(200);
     expect(cancelled.body).toMatchObject({
       changed: true,
-      booking: { status: "cancelled", phase: "cancelled", cancellation: { by: "client", reason: null } },
+      booking: { status: "cancelled", phase: "cancelled", cancellation: { by: "client", reason: null }, deadlines: { rescheduleUntil: null, cancelUntil: null } },
     });
-    expect((await cancel(users.clientA, late)).body).toMatchObject({ changed: false });
 
-    stack.setNow(paris("2027-03-02", "09:00"));
-    const atStart = await cancel(users.clientB, started);
-    expect(atStart.status).toBe(409);
-    expect(atStart.body).toMatchObject({ code: "CANCELLATION_WINDOW_CLOSED" });
+    // Exactly at the limit: 200.
+    stack.setNow(paris("2027-03-03", "17:00"));
+    expect(await clientLimits(users.clientB, exact)).toMatchObject({ allowedActions: { reschedule: true, cancel: true } });
+    expect((await cancel(users.clientB, exact)).status).toBe(200);
 
-    expect((await events()).filter((event) => event.type === "booking.cancelled")).toHaveLength(1);
+    // One minute after the limit: 409, nothing changes; both actions closed at the same moment.
+    stack.setNow(paris("2027-03-04", "17:01"));
+    expect(await clientLimits(users.clientA, late)).toEqual({
+      deadlines: { rescheduleUntil: paris("2027-03-04", "17:00"), cancelUntil: paris("2027-03-04", "17:00") },
+      allowedActions: { reschedule: false, cancel: false },
+    });
+    const closed = await cancel(users.clientA, late);
+    expect(closed.status).toBe(409);
+    expect(closed.body).toMatchObject({ code: "CANCELLATION_WINDOW_CLOSED" });
+    expect((await request(stack.app).get(`/api/bookings/${late}`).set(bearer(users.clientA))).body).toMatchObject({ booking: { status: "confirmed" } });
+    // From the start on as well.
+    stack.setNow(paris("2027-03-04", "19:00"));
+    expect((await cancel(users.clientA, late)).body).toMatchObject({ code: "CANCELLATION_WINDOW_CLOSED" });
+
+    // A repeat of a done cancellation, even after its limit: changed false, no event.
+    expect((await cancel(users.clientA, early)).body).toMatchObject({ changed: false });
+    expect((await events()).filter((event) => event.type === "booking.cancelled")).toHaveLength(2);
     // Cancelled bookings stay in the client's history.
     expect((await request(stack.app).get("/api/bookings").set(bearer(users.clientA))).body).toMatchObject({
-      bookings: [{ id: late, status: "cancelled" }],
+      bookings: [{ id: early, status: "cancelled" }, { id: late, status: "confirmed" }],
     });
+  });
+
+  it("a session at the opening (Tuesday 09:00): the limit is the previous working evening (Monday 19:00)", async () => {
+    const serviceId = await createService();
+    await setWeekly();
+    const id = bookingIdOf(await book(users.clientA, serviceId, paris("2027-03-02", "09:00")));
+    stack.setNow(paris("2027-03-01", "19:00"));
+    expect(await clientLimits(users.clientA, id)).toEqual({
+      deadlines: { rescheduleUntil: paris("2027-03-01", "19:00"), cancelUntil: paris("2027-03-01", "19:00") },
+      allowedActions: { reschedule: true, cancel: true },
+    });
+    stack.setNow(paris("2027-03-01", "19:01"));
+    expect((await cancel(users.clientA, id)).body).toMatchObject({ code: "CANCELLATION_WINDOW_CLOSED" });
+    // Overnight, hours before the session: still closed.
+    stack.setNow(paris("2027-03-02", "07:00"));
+    expect((await cancel(users.clientA, id)).status).toBe(409);
+  });
+
+  it("a closed day in between (Sunday): a session on Monday 09:00 can be cancelled until Saturday 19:00", async () => {
+    const serviceId = await createService();
+    await setWeekly();
+    const first = bookingIdOf(await book(users.clientA, serviceId, paris("2027-03-08", "09:00")));
+    const second = bookingIdOf(await book(users.clientB, serviceId, paris("2027-03-08", "11:00")));
+    stack.setNow(paris("2027-03-06", "19:00"));
+    expect(await clientLimits(users.clientA, first)).toMatchObject({
+      deadlines: { rescheduleUntil: paris("2027-03-06", "19:00"), cancelUntil: paris("2027-03-06", "19:00") },
+    });
+    expect((await cancel(users.clientA, first)).status).toBe(200);
+    // Monday 11:00: Monday 09:00–11:00 are the two hours, so Sunday is still open for it…
+    stack.setNow(paris("2027-03-07", "12:00"));
+    expect(await clientLimits(users.clientB, second)).toMatchObject({ deadlines: { cancelUntil: paris("2027-03-08", "09:00") }, allowedActions: { cancel: true } });
+    // …and after Saturday 19:00 a Monday 09:00 session is closed all Sunday.
+    const third = bookingIdOf(await book(users.clientA, serviceId, paris("2027-03-15", "09:00")));
+    stack.setNow(paris("2027-03-14", "10:00"));
+    expect(await clientLimits(users.clientA, third)).toMatchObject({ deadlines: { cancelUntil: paris("2027-03-13", "19:00") }, allowedActions: { cancel: false } });
+    expect((await cancel(users.clientA, third)).body).toMatchObject({ code: "CANCELLATION_WINDOW_CLOSED" });
   });
 
   it("frees the time for others", async () => {
@@ -745,7 +813,10 @@ describe("cancelling", () => {
     });
     expect((await request(stack.app).get("/api/admin/bookings").set(asAdmin())).status).toBe(400);
 
+    // The admin is not bound by the client's limit: 30 minutes before the session.
+    stack.setNow(paris("2027-03-02", "08:30"));
     const withoutReason = await request(stack.app).post(`/api/admin/bookings/${morning}/cancel`).set(asAdmin()).send({});
+    expect(withoutReason.status).toBe(200);
     expect(withoutReason.body).toMatchObject({ changed: true, booking: { cancellation: { by: "admin", reason: null } } });
 
     stack.setNow(paris("2027-03-02", "15:30"));

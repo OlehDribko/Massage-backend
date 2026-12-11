@@ -1827,7 +1827,7 @@
                 "weekly"
               ]
             },
-            "description": "⚠️ PUT /api/admin/schedule/weekly (replaceWeeklySchedule). **Replaces the whole weekly schedule**. Invented example hours: edit them before sending. Refused with `409 SCHEDULE_CONFLICT` when active bookings would fall outside."
+            "description": "⚠️ PUT /api/admin/schedule/weekly (replaceWeeklySchedule). **Replaces the whole weekly schedule**. Invented example hours: edit them before sending. Without `keepBookings` the change is refused with `409 SCHEDULE_CONFLICT` (nothing saved) when active bookings would fall outside; repeat with `\"keepBookings\": true` to save it anyway: they stay valid and are listed in `bookings` (always present, `[]` when none)."
           }
         },
         {
@@ -1929,7 +1929,7 @@
                 "days"
               ]
             },
-            "description": "⚠️ PUT /api/admin/schedule/days (setScheduleDays). Up to 62 dates at once, all or nothing: own hours (`intervals`), `closed: true` or `useWeekly: true` (back to the weekly rule). **Invented example dates and hours: edit them before sending.** Refused with `409 SCHEDULE_CONFLICT` when active bookings would fall outside."
+            "description": "⚠️ PUT /api/admin/schedule/days (setScheduleDays). Up to 62 dates at once, all or nothing: own hours (`intervals`), `closed: true` or `useWeekly: true` (back to the weekly rule). **Invented example dates and hours: edit them before sending.** Without `keepBookings` the change is refused with `409 SCHEDULE_CONFLICT` (nothing saved) when active bookings would fall outside; repeat with `\"keepBookings\": true` to save it anyway: they stay valid and are listed in `bookings` (always present, `[]` when none)."
           }
         },
         {
@@ -2400,7 +2400,7 @@
                 "{{exceptionDate}}"
               ]
             },
-            "description": "⚠️ PUT /api/admin/schedule/exceptions/{date} (setScheduleException). Sets the hours of one date; `{\"closed\": true}` closes it. Invented example hours."
+            "description": "⚠️ PUT /api/admin/schedule/exceptions/{date} (setScheduleException). Sets the hours of one date; `{\"closed\": true}` closes it. Invented example hours. Without `keepBookings` the change is refused with `409 SCHEDULE_CONFLICT` (nothing saved) when active bookings would fall outside; repeat with `\"keepBookings\": true` to save it anyway: they stay valid and are listed in `bookings` (always present, `[]` when none)."
           }
         },
         {
@@ -2446,7 +2446,7 @@
                 "{{exceptionDate}}"
               ]
             },
-            "description": "⚠️ DELETE /api/admin/schedule/exceptions/{date} (removeScheduleException). Back to the weekly rule for that date."
+            "description": "⚠️ DELETE /api/admin/schedule/exceptions/{date} (removeScheduleException). Back to the weekly rule for that date. Without `?keepBookings=true` refused with `409 SCHEDULE_CONFLICT` (nothing saved) when active bookings would fall outside the weekly hours; with it saved, and they are listed in `bookings` (always present, `[]` when none). No body."
           }
         },
         {

@@ -368,7 +368,7 @@ export const clientBookingSchema = z
           .meta({ description: "Last moment at which rescheduling is possible, INCLUSIVE (possible while now <= it): the current start could still be booked as a new one, i.e. at least 2 working hours (working intervals of the current schedule minus closed dates and blocks) remain before startsAt. Exact instant, UTC; null when cancelled" }),
         cancelUntil: instant
           .nullable()
-          .meta({ description: "Cancelling is possible while now is strictly before this moment (= startsAt); null when cancelled" }),
+          .meta({ description: "Last moment at which the client can cancel online, INCLUSIVE (possible while now <= it): the same instant as rescheduleUntil (2 working hours before startsAt). Exact instant, UTC; null when cancelled" }),
       })
       .meta({ description: "Time limits of the client's own actions, for display. May lie in the past; allowedActions and the server decide" }),
     notification: clientNotificationSchema.nullable().meta({ description: "null when booking emails are off on this server" }),
@@ -704,15 +704,37 @@ export const scheduleDaysViewSchema = z
   .strictObject({ timeZone: z.literal("Europe/Paris"), days: z.array(scheduleDayViewSchema) })
   .meta({ id: "ScheduleDays" });
 
+const bookingOnDateSchema = z.strictObject({ bookingId: z.uuid(), date: localDate, startsAt: instant, endsAt: instant, serviceName: z.string() });
+
 export const scheduleClosureResultSchema = z
   .strictObject({
     timeZone: z.literal("Europe/Paris"),
     days: z.array(scheduleDayViewSchema),
     bookings: z
-      .array(z.strictObject({ bookingId: z.uuid(), date: localDate, startsAt: instant, endsAt: instant, serviceName: z.string() }))
+      .array(bookingOnDateSchema)
       .meta({ description: "Confirmed bookings, not yet ended, on the closed dates: they stay valid (nothing is cancelled)" }),
   })
   .meta({ id: "ScheduleClosureResult" });
+
+/** `bookings` of a saved schedule change: always present, [] when no booking is left outside. */
+const outsideBookingsField = z
+  .array(bookingOnDateSchema)
+  .meta({
+    description:
+      "Always present. Active bookings (not yet ended) of the changed dates left outside the new working hours (only with keepBookings; [] otherwise or when none): they stay valid, unchanged, and no email is sent; contact the clients",
+  });
+
+export const scheduleDaysChangeResultSchema = z
+  .strictObject({ timeZone: z.literal("Europe/Paris"), days: z.array(scheduleDayViewSchema), bookings: outsideBookingsField })
+  .meta({ id: "ScheduleDaysChangeResult" });
+
+export const scheduleExceptionChangeResultSchema = z
+  .strictObject({ date: localDate, closed: z.boolean(), intervals: z.array(interval), bookings: outsideBookingsField })
+  .meta({ id: "ScheduleExceptionChangeResult" });
+
+export const scheduleExceptionRemovedSchema = z
+  .strictObject({ date: localDate, removed: z.boolean().meta({ description: "false when the date had no exception" }), bookings: outsideBookingsField })
+  .meta({ id: "ScheduleExceptionRemoved" });
 
 export const scheduleViewSchema = z
   .strictObject({
@@ -721,3 +743,5 @@ export const scheduleViewSchema = z
     exceptions: z.array(scheduleExceptionViewSchema).meta({ description: "Exceptions from today on" }),
   })
   .meta({ id: "Schedule" });
+
+export const scheduleChangeResultSchema = scheduleViewSchema.extend({ bookings: outsideBookingsField }).meta({ id: "ScheduleChangeResult" });

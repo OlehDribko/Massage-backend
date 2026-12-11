@@ -31,7 +31,9 @@ const daySchema = z.strictObject({
   // No blocks in these tests (blocks: test/integration/schedule-blocks.test.ts).
   blocks: z.tuple([]),
 });
-const daysOf = (body: unknown) => z.strictObject({ timeZone: z.literal("Europe/Paris"), days: z.array(daySchema) }).parse(body).days;
+// GET answers { timeZone, days }; a saved PUT adds `bookings` (always; [] here: no booking left outside).
+const daysOf = (body: unknown) =>
+  z.strictObject({ timeZone: z.literal("Europe/Paris"), days: z.array(daySchema), bookings: z.tuple([]).optional() }).parse(body).days;
 
 const dateAfter = (first: string, days: number): string =>
   new Date(Date.parse(`${first}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);

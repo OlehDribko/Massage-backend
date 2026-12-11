@@ -2,7 +2,7 @@ import type { AdminNotificationStatus, ClientNotificationStatus } from "../../no
 import type { BookingRules } from "../schedule/booking-rules.js";
 import { storedBookingPrice } from "../catalog/pricing.js";
 import type { WorkingTime } from "../schedule/working-time.js";
-import { cancellationAllowed, phaseOf, rescheduleAllowed, rescheduleDeadline, type BookingPhase } from "./booking.rules.js";
+import { adminCancellationAllowed, clientChangeAllowed, clientChangeDeadline, phaseOf, type BookingPhase } from "./booking.rules.js";
 import type { BookingWithClient } from "./booking.service.js";
 
 type TimeRange = { startsAt: string; endsAt: string };
@@ -49,11 +49,11 @@ type BookingViewBase = {
 export type ClientBookingView = BookingViewBase & {
   /**
    * Time limits of the client's own actions (ISO, UTC):
-   * - rescheduleUntil, INCLUSIVE: rescheduling is possible while now <=
-   *   it; the last moment at which the current start could still be booked
-   *   as a new one (two working hours, BookingRules minLeadWorkingMinutes,
-   *   current schedule);
-   * - cancelUntil = startsAt, EXCLUSIVE: cancelling is possible while now < it.
+   * - rescheduleUntil and cancelUntil: the same moment, INCLUSIVE (the
+   *   action is possible while now <= it): the last moment at which the
+   *   current start could still be booked as a new one (two working hours,
+   *   BookingRules minLeadWorkingMinutes, current schedule).
+   *   clientChangeDeadline computes it once for both.
    * Both null for a cancelled booking. Informational: allowedActions and the server
    * decide.
    */
@@ -77,7 +77,7 @@ export type AdminBookingView = BookingViewBase & {
   notifications: AdminNotificationStatus[];
 };
 
-/** Base view; allowedActions.reschedule is set by the client view (the admin never reschedules). */
+/** Base view with the admin's cancel rule; the client view sets both actions by the client's limit (the admin never reschedules). */
 const toBaseView = (booking: BookingWithClient, now: Date, rules: BookingRules): BookingViewBase => {
   const price = storedBookingPrice(booking);
   const active = booking.status === "confirmed";
@@ -119,7 +119,7 @@ const toBaseView = (booking: BookingWithClient, now: Date, rules: BookingRules):
         : null,
     allowedActions: {
       reschedule: false,
-      cancel: active && cancellationAllowed(booking.startsAt, now),
+      cancel: active && adminCancellationAllowed(booking.startsAt, now),
     },
     history,
     createdAt: booking.createdAt.toISOString(),
@@ -144,11 +144,13 @@ export const toClientBookingView = (
   if (working === null) {
     throw new Error("working time is required for a confirmed booking");
   }
-  const rescheduleUntil = rescheduleDeadline(booking.startsAt, rules, working);
+  // One limit for both of the client's actions.
+  const until = clientChangeDeadline(booking.startsAt, rules, working).toISOString();
+  const allowed = clientChangeAllowed(booking.startsAt, now, rules, working);
   return {
     ...base,
-    allowedActions: { ...base.allowedActions, reschedule: rescheduleAllowed(booking.startsAt, now, rules, working) },
-    deadlines: { rescheduleUntil: rescheduleUntil.toISOString(), cancelUntil: booking.startsAt.toISOString() },
+    allowedActions: { reschedule: allowed, cancel: allowed },
+    deadlines: { rescheduleUntil: until, cancelUntil: until },
     notification,
   };
 };
@@ -171,7 +173,7 @@ export const toAdminBookingView = (
 ): AdminBookingView => ({
   ...toBaseView(booking, now, rules),
   // The client's own reschedule rights are not the admin's actions.
-  allowedActions: { reschedule: false, cancel: booking.status === "confirmed" && cancellationAllowed(booking.startsAt, now) },
+  allowedActions: { reschedule: false, cancel: booking.status === "confirmed" && adminCancellationAllowed(booking.startsAt, now) },
   client: { profileId: booking.client.id, ...clientContacts(booking), deleted: booking.client.deletedAt !== null },
   notifications,
 });

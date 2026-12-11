@@ -18,7 +18,11 @@ import {
   liveSchema,
   publicServiceSchema,
   readySchema,
+  scheduleChangeResultSchema,
+  scheduleDaysChangeResultSchema,
   scheduleDaysViewSchema,
+  scheduleExceptionChangeResultSchema,
+  scheduleExceptionRemovedSchema,
   scheduleExceptionViewSchema,
   scheduleViewSchema,
   syncResponseSchema,
@@ -112,7 +116,7 @@ describe("documented responses (catalogue, availability, bookings, administratio
     adminSaleResultSchema.parse((await request(stack.app).post(`/api/admin/service-sales/${sales[0]?.id ?? ""}/end`).set(admin).expect(200)).body);
 
     // Admin schedule.
-    scheduleViewSchema.parse(
+    scheduleChangeResultSchema.parse(
       (
         await request(stack.app)
           .put("/api/admin/schedule/weekly")
@@ -122,10 +126,10 @@ describe("documented responses (catalogue, availability, bookings, administratio
       ).body,
     );
     scheduleViewSchema.parse((await request(stack.app).get("/api/admin/schedule").set(admin).expect(200)).body);
-    scheduleExceptionViewSchema.parse(
+    scheduleExceptionChangeResultSchema.parse(
       (await request(stack.app).put("/api/admin/schedule/exceptions/2027-03-08").set(admin).send({ closed: true }).expect(200)).body,
     );
-    scheduleDaysViewSchema.parse(
+    scheduleDaysChangeResultSchema.parse(
       (
         await request(stack.app)
           .put("/api/admin/schedule/days")
@@ -138,9 +142,7 @@ describe("documented responses (catalogue, availability, bookings, administratio
     z.strictObject({ timeZone: z.literal("Europe/Paris"), exceptions: z.array(scheduleExceptionViewSchema) }).parse(
       (await request(stack.app).get("/api/admin/schedule/exceptions?from=2027-03-01&to=2027-03-31").set(admin).expect(200)).body,
     );
-    z.strictObject({ date: z.iso.date(), removed: z.boolean() }).parse(
-      (await request(stack.app).delete("/api/admin/schedule/exceptions/2027-03-08").set(admin).expect(200)).body,
-    );
+    scheduleExceptionRemovedSchema.parse((await request(stack.app).delete("/api/admin/schedule/exceptions/2027-03-08").set(admin).expect(200)).body);
     availabilitySchema.parse((await request(stack.app).get(`/api/services/${serviceId}/availability?from=2027-03-02&to=2027-03-03`).expect(200)).body);
 
     // Client bookings.

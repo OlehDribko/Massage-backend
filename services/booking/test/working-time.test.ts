@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rescheduleAllowed, rescheduleDeadline, rescheduleRange } from "../src/modules/bookings/booking.rules.js";
+import { clientChangeAllowed, clientChangeDeadline, rescheduleRange } from "../src/modules/bookings/booking.rules.js";
 import { DEFAULT_BOOKING_RULES as RULES } from "../src/modules/schedule/booking-rules.js";
 import type { WeeklyInterval } from "../src/modules/schedule/schedule.schema.js";
 import { bookingWindow, daySlots, type MinuteInterval } from "../src/modules/schedule/slots.js";
@@ -177,18 +177,18 @@ describe("rescheduling: the same rule as a new booking (at least 120 working min
     const start = local("2027-03-02", "11:00");
     const until = rescheduleUntil(start, daily, LEAD);
     expect(paris(until)).toBe("Tue 02, 09:00");
-    expect(rescheduleAllowed(start, local("2027-03-02", "09:00"), RULES, daily)).toBe(true);
-    expect(rescheduleAllowed(start, local("2027-03-02", "09:01"), RULES, daily)).toBe(false);
-    expect(rescheduleAllowed(start, local("2027-03-01", "20:00"), RULES, daily)).toBe(true);
-    expect(rescheduleAllowed(start, local("2027-03-02", "03:00"), RULES, daily)).toBe(true);
+    expect(clientChangeAllowed(start, local("2027-03-02", "09:00"), RULES, daily)).toBe(true);
+    expect(clientChangeAllowed(start, local("2027-03-02", "09:01"), RULES, daily)).toBe(false);
+    expect(clientChangeAllowed(start, local("2027-03-01", "20:00"), RULES, daily)).toBe(true);
+    expect(clientChangeAllowed(start, local("2027-03-02", "03:00"), RULES, daily)).toBe(true);
   });
 
   it("booking Tuesday 09:00 → limit Monday 17:00 (inclusive)", () => {
     const start = local("2027-03-02", "09:00");
     const until = rescheduleUntil(start, daily, LEAD);
     expect(paris(until)).toBe("Mon 01, 17:00");
-    expect(rescheduleAllowed(start, until, RULES, daily)).toBe(true);
-    expect(rescheduleAllowed(start, new Date(until.getTime() + 1), RULES, daily)).toBe(false);
+    expect(clientChangeAllowed(start, until, RULES, daily)).toBe(true);
+    expect(clientChangeAllowed(start, new Date(until.getTime() + 1), RULES, daily)).toBe(false);
     expect(workingMinutesBetween(until, start, daily)).toBe(120);
   });
 
@@ -234,7 +234,7 @@ describe("rescheduling: the same rule as a new booking (at least 120 working min
       const until = rescheduleUntil(start, calendar, LEAD);
       for (let t = local("2027-03-06", "00:00").getTime(); t <= start.getTime(); t += 60_000) {
         const now = new Date(t);
-        const allowed = rescheduleAllowed(start, now, RULES, calendar);
+        const allowed = clientChangeAllowed(start, now, RULES, calendar);
         expect(now.getTime() <= until.getTime()).toBe(allowed);
         // What checkStart and the offered slots use for too_soon.
         expect(bookingWindow(now, RULES, calendar).earliestStart.getTime() <= start.getTime()).toBe(allowed);
@@ -246,8 +246,8 @@ describe("rescheduling: the same rule as a new booking (at least 120 working min
   it("not enough working time known before the start: the limit is the beginning of the data (already past)", () => {
     const none = working({ weekly: [], from: "2027-03-01", to: "2027-03-10" });
     const start = local("2027-03-05", "10:00");
-    expect(rescheduleDeadline(start, RULES, none)).toEqual(local("2027-03-01", "00:00"));
-    expect(rescheduleAllowed(start, local("2027-03-02", "00:00"), RULES, none)).toBe(false);
+    expect(clientChangeDeadline(start, RULES, none)).toEqual(local("2027-03-01", "00:00"));
+    expect(clientChangeAllowed(start, local("2027-03-02", "00:00"), RULES, none)).toBe(false);
   });
 
   it("the range read for limits starts 31 days before the earlier of today and the first start", () => {

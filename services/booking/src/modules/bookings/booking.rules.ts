@@ -42,23 +42,27 @@ export const rescheduleRange = (
 };
 
 /**
- * The last moment (inclusive) at which the client can still move the
- * booking: now <= this ⇔ rescheduleAllowed. `working` must cover
- * rescheduleRange.
+ * The client's limit for changing a booking online, one for both actions:
+ * rescheduling and cancelling close at the same moment (owner's decision
+ * 2026-12-11). It is the last moment (inclusive) at which the current
+ * start could still be booked as a new one: minLeadWorkingMinutes of
+ * working time before it, counted on the schedule. now <= this ⇔
+ * clientChangeAllowed. `working` must cover rescheduleRange.
  */
-export const rescheduleDeadline = (startsAt: Date, rules: BookingRules, working: WorkingTime): Date =>
+export const clientChangeDeadline = (startsAt: Date, rules: BookingRules, working: WorkingTime): Date =>
   rescheduleUntil(startsAt, working, rules.minLeadWorkingMinutes);
 
 /**
- * Rescheduling is allowed exactly when the current start could still be
- * booked as a new one: the same lead-time predicate as checkStart's
- * too_soon (at least minLeadWorkingMinutes of working time; exactly that is enough).
+ * Whether the client may still move or cancel the booking: the same
+ * lead-time predicate as checkStart's too_soon (at least
+ * minLeadWorkingMinutes of working time; exactly that is enough), i.e.
+ * now <= clientChangeDeadline.
  */
-export const rescheduleAllowed = (startsAt: Date, now: Date, rules: BookingRules, working: WorkingTime): boolean =>
+export const clientChangeAllowed = (startsAt: Date, now: Date, rules: BookingRules, working: WorkingTime): boolean =>
   leadTimeMet(now, startsAt, working, rules.minLeadWorkingMinutes);
 
-/** Cancelling (client or admin): any time before the start, even a minute before; never from the start on. */
-export const cancellationAllowed = (startsAt: Date, now: Date): boolean => now.getTime() < startsAt.getTime();
+/** Cancelling by the admin: any time before the start, even a minute before; never from the start on. */
+export const adminCancellationAllowed = (startsAt: Date, now: Date): boolean => now.getTime() < startsAt.getTime();
 
 export type BookingPhase = "upcoming" | "in_progress" | "finished" | "cancelled";
 

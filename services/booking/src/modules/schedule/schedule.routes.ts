@@ -10,6 +10,7 @@ import { toBlockView } from "./schedule-block.view.js";
 import {
   dayRangeSchema,
   formatLocalTime,
+  keepBookingsQuerySchema,
   scheduleClosuresSchema,
   scheduleDaysSchema,
   scheduleExceptionSchema,
@@ -76,6 +77,17 @@ const optionalDateQuery = (req: Request, name: "from" | "to"): LocalDate | undef
   return parsed.data;
 };
 
+const keepBookingsQuery = (req: Request): boolean => {
+  const parsed = keepBookingsQuerySchema.safeParse(req.query.keepBookings);
+  if (!parsed.success) {
+    throw new AppError(400, "Validation failed", {
+      code: "VALIDATION_FAILED",
+      details: { errors: [{ field: ["keepBookings"], message: "must be true or false" }] },
+    });
+  }
+  return parsed.data;
+};
+
 const blockIdParam = (req: Request): string => {
   const parsed = blockIdSchema.safeParse(req.params.blockId);
   if (!parsed.success) {
@@ -112,9 +124,9 @@ export const createAdminScheduleRouter = ({
 
   router.put(
     "/weekly",
-    withValidatedBody(weeklyScheduleSchema, async (intervals, res) => {
-      await schedule.setWeekly(intervals);
-      res.status(200).json(await fullView());
+    withValidatedBody(weeklyScheduleSchema, async ({ intervals, keepBookings }, res) => {
+      const bookings = await schedule.setWeekly(intervals, keepBookings);
+      res.status(200).json({ ...(await fullView()), bookings });
     }),
   );
 
@@ -129,10 +141,10 @@ export const createAdminScheduleRouter = ({
 
   router.put(
     "/exceptions/:date",
-    withValidatedBody(scheduleExceptionSchema, async (intervals, res, _next, req) => {
+    withValidatedBody(scheduleExceptionSchema, async ({ intervals, keepBookings }, res, _next, req) => {
       const date = dateParam(req);
-      await schedule.setException(date, intervals);
-      res.status(200).json({ date, closed: intervals.length === 0, intervals: intervals.map(intervalView) });
+      const bookings = await schedule.setException(date, intervals, keepBookings);
+      res.status(200).json({ date, closed: intervals.length === 0, intervals: intervals.map(intervalView), bookings });
     }),
   );
 
@@ -151,8 +163,9 @@ export const createAdminScheduleRouter = ({
   // Several dates at once, all or nothing.
   router.put(
     "/days",
-    withValidatedBody(scheduleDaysSchema, async (changes, res) => {
-      res.status(200).json({ timeZone: rules.timeZone, days: daysView(await schedule.setDays(changes), rules.timeZone) });
+    withValidatedBody(scheduleDaysSchema, async ({ changes, keepBookings }, res) => {
+      const result = await schedule.setDays(changes, keepBookings);
+      res.status(200).json({ timeZone: rules.timeZone, days: daysView(result.days, rules.timeZone), bookings: result.bookings });
     }),
   );
 
@@ -222,7 +235,8 @@ export const createAdminScheduleRouter = ({
   // Back to the weekly rule for that date.
   router.delete("/exceptions/:date", async (req, res) => {
     const date = dateParam(req);
-    res.status(200).json({ date, removed: await schedule.removeException(date) });
+    const { removed, bookings } = await schedule.removeException(date, keepBookingsQuery(req));
+    res.status(200).json({ date, removed, bookings });
   });
 
   return router;

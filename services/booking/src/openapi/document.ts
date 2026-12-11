@@ -60,8 +60,12 @@ import {
   scheduleBlockResultSchema,
   scheduleBlockSchema,
   scheduleBlockUpdateResultSchema,
+  scheduleChangeResultSchema,
   scheduleClosureResultSchema,
+  scheduleDaysChangeResultSchema,
   scheduleDaysViewSchema,
+  scheduleExceptionChangeResultSchema,
+  scheduleExceptionRemovedSchema,
   scheduleViewSchema,
   syncResponseSchema,
 } from "./schemas.js";
@@ -175,9 +179,13 @@ const COMPONENT_SCHEMAS = {
   GiftCardResendResult: giftCardResendResultSchema,
   GiftCardList: giftCardListSchema,
   Schedule: scheduleViewSchema,
+  ScheduleChangeResult: scheduleChangeResultSchema,
   ScheduleException: scheduleExceptionViewSchema,
+  ScheduleExceptionChangeResult: scheduleExceptionChangeResultSchema,
+  ScheduleExceptionRemoved: scheduleExceptionRemovedSchema,
   ScheduleDay: scheduleDayViewSchema,
   ScheduleDays: scheduleDaysViewSchema,
+  ScheduleDaysChangeResult: scheduleDaysChangeResultSchema,
   ScheduleClosureResult: scheduleClosureResultSchema,
   ScheduleBlock: scheduleBlockSchema,
   ScheduleBlockResult: scheduleBlockResultSchema,
@@ -288,6 +296,18 @@ const pathParam = (name: string, description: string, schema: Json, example: str
   schema,
   example,
 });
+/** The two steps of a schedule change that leaves bookings outside the working hours (owner's decision 2026-12-11). */
+const KEEP_BOOKINGS_RULE =
+  "If an active booking (not yet ended) of a changed date would fall outside the new working hours: without `keepBookings` the change is refused (`409 SCHEDULE_CONFLICT` lists them, nothing saved); the same request with `keepBookings: true` saves it and lists them in `bookings` (always present, [] when none). The bookings stay valid as they are (no change, no event, no email); the new hours apply to new bookings and moves at once. A booking left outside is listed again by every later change of its date.";
+
+const OUTSIDE_BOOKING_EXAMPLE = {
+  bookingId: "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+  date: "2027-03-08",
+  startsAt: "2027-03-08T09:00:00.000Z",
+  endsAt: "2027-03-08T10:00:00.000Z",
+  serviceName: "Massage example",
+};
+
 const queryParam = (name: string, description: string, required: boolean, example: string): Json => ({
   name,
   in: "query",
@@ -421,7 +441,7 @@ const BOOKING_EXAMPLE = {
   allowedActions: { reschedule: true, cancel: true },
   history: [{ type: "created", at: "2027-03-01T07:00:00.000Z" }],
   createdAt: "2027-03-01T07:00:00.000Z",
-  deadlines: { rescheduleUntil: "2027-03-01T17:30:00.000Z", cancelUntil: "2027-03-02T08:00:00.000Z" },
+  deadlines: { rescheduleUntil: "2027-03-01T17:30:00.000Z", cancelUntil: "2027-03-01T17:30:00.000Z" },
   notification: { event: "created", status: "accepted", reason: null },
 };
 const CANCELLED_DEADLINES = { rescheduleUntil: null, cancelUntil: null };
@@ -596,8 +616,8 @@ Integer **euro cents**, currency \`EUR\` (8500 = 85,00 €).
 - **Latest start ${clock(rules.latestStartMinuteOfDay)}** local time (inclusive).
 - **Working time** = the working intervals of the schedule (weekly rules or the exception of a date) minus closed dates and calendar blocks. Nights, non-working hours, days off and closed dates do not count; other clients' bookings do not reduce it.
 - A new start (booking or rescheduling) needs at least **${hours(rules.minLeadWorkingMinutes)} of working time** between now and the start (exactly ${hours(rules.minLeadWorkingMinutes)} is enough; otherwise \`SLOT_UNAVAILABLE\` \`too_soon\`) and must be before the end of the local day **today + ${String(rules.horizonDays)} days**. Example with a 09:00–19:00 schedule: at 18:00 the earliest start is 10:00 the next working day.
-- **Rescheduling** by the client follows **the same rule**: allowed while the current start could still be booked as a new one, i.e. at least **${hours(rules.minLeadWorkingMinutes)} of working time** remain before it (exactly ${hours(rules.minLeadWorkingMinutes)} is enough). \`deadlines.rescheduleUntil\` is the last such moment, **inclusive** (possible while now ≤ it); \`deadlines.cancelUntil\` is exclusive (now < it). The service and the agreed price stay.
-- **Cancelling** (client or admin) only **before the start**.
+- **Rescheduling** by the client follows **the same rule**: allowed while the current start could still be booked as a new one, i.e. at least **${hours(rules.minLeadWorkingMinutes)} of working time** remain before it (exactly ${hours(rules.minLeadWorkingMinutes)} is enough). \`deadlines.rescheduleUntil\` is the last such moment, **inclusive** (possible while now ≤ it). The service and the agreed price stay.
+- **Cancelling by the client** closes **at the same moment** as rescheduling: \`deadlines.cancelUntil\` = \`deadlines.rescheduleUntil\`, inclusive; later \`409 CANCELLATION_WINDOW_CLOSED\` (the site then shows the studio's contacts). **Cancelling by the admin**: any time **before the start**.
 
 ## Idempotency-Key
 Required on \`POST /api/bookings\`, \`POST /api/gift-card-requests\` and \`POST /api/admin/schedule/blocks\` (the same rules; below for bookings; for blocks see that operation): 8–128 characters \`[A-Za-z0-9_-]\` (a UUID fits), one per booking attempt of the client. A repeat with the same key and the same request returns the original booking (\`200\`, header \`Idempotent-Replayed: true\`) with its original price, even after a sale has ended; no second booking or event. The same key with a different request is \`422 IDEMPOTENCY_KEY_REUSED\`. Rescheduling and cancelling are idempotent without a key: a repeat answers \`changed: false\`.
@@ -1038,7 +1058,7 @@ const paths = (): OpenApiDocument["paths"] => ({
       operationId: "cancelOwnBooking",
       tags: ["Bookings"],
       summary: "Cancel an own booking",
-      description: "Any time before the start. Body empty or `{}`. Frees the time; the booking stays in the history. A repeat answers `changed: false`. Owner only (guests included).",
+      description: `While at least ${hours(rules.minLeadWorkingMinutes)} of working time remain before the start: the same limit as rescheduling (until \`deadlines.cancelUntil\` = \`deadlines.rescheduleUntil\`, inclusive); later \`409 CANCELLATION_WINDOW_CLOSED\`. Body empty or \`{}\`. Frees the time; the booking stays in the history. A repeat answers \`changed: false\` (also after the limit). Owner only (guests included).`,
       security: PROTECTED,
       parameters: [bookingIdParam],
       requestBody: { required: false, content: json({ type: "object", additionalProperties: false }, {}) },
@@ -1050,7 +1070,9 @@ const paths = (): OpenApiDocument["paths"] => ({
           }),
           "400": errors("Invalid body", [validation("x"), INVALID_JSON]),
           "404": errors("Not found (or not yours)", [{ message: "Booking not found", code: "BOOKING_NOT_FOUND" }]),
-          "409": errors("Already started", [{ message: "A booking can be cancelled only before it starts", code: "CANCELLATION_WINDOW_CLOSED" }]),
+          "409": errors("Less than 2 working hours before the start", [
+            { message: "A booking can be cancelled online only while at least 2 working hours remain before it", code: "CANCELLATION_WINDOW_CLOSED" },
+          ]),
         },
         { "503": [{ message: "The calendar is busy; retry shortly", code: "CALENDAR_BUSY", retryAfterSeconds: 2 }] },
       ),
@@ -1121,12 +1143,12 @@ const paths = (): OpenApiDocument["paths"] => ({
       tags: ["Admin: schedule"],
       summary: "Replace the whole weekly schedule",
       description:
-        "All weekly intervals at once (days without intervals are days off). Per weekday at most 6 intervals that must not overlap; start before end. Refused if an active booking would fall outside the working hours (`409 SCHEDULE_CONFLICT` lists them). Dates with an exception keep it. Verified administrator only.",
+        `All weekly intervals at once (days without intervals are days off). Per weekday at most 6 intervals that must not overlap; start before end. Dates with an exception keep it. ${KEEP_BOOKINGS_RULE} Verified administrator only.`,
       security: PROTECTED,
-      requestBody: { required: true, content: json(input(weeklyScheduleSchema), { intervals: SCHEDULE_EXAMPLE.weekly }) },
+      requestBody: { required: true, content: json(input(weeklyScheduleSchema), { intervals: SCHEDULE_EXAMPLE.weekly, keepBookings: true }) },
       responses: withAuth(
         {
-          "200": ok("The new schedule", ref("Schedule"), SCHEDULE_EXAMPLE),
+          "200": ok("The new schedule, with the bookings left outside", ref("ScheduleChangeResult"), { ...SCHEDULE_EXAMPLE, bookings: [OUTSIDE_BOOKING_EXAMPLE] }),
           "400": errors("Invalid body", [validation("intervals"), INVALID_JSON]),
           "409": errors("Active bookings would fall outside the working hours", [scheduleConflict()]),
         },
@@ -1154,7 +1176,7 @@ const paths = (): OpenApiDocument["paths"] => ({
       operationId: "setScheduleDays",
       tags: ["Admin: schedule"],
       summary: "Set the hours of several dates at once (a week, a month)",
-      description: `1–${String(MAX_DAYS_PER_REQUEST)} dates, each at most once: \`{ "date", "closed": true }\` for a day off, \`{ "date", "intervals": [...] }\` (1–6, not overlapping) for own working hours (different on each date if needed), or \`{ "date", "useWeekly": true }\` to go back to the weekly rule. All or nothing: refused as a whole if an active booking of any of these dates would fall outside (\`409 SCHEDULE_CONFLICT\` lists them). Returns the hours now in effect on these dates. Verified administrator only.`,
+      description: `1–${String(MAX_DAYS_PER_REQUEST)} dates, each at most once: \`{ "date", "closed": true }\` for a day off, \`{ "date", "intervals": [...] }\` (1–6, not overlapping) for own working hours (different on each date if needed), or \`{ "date", "useWeekly": true }\` to go back to the weekly rule. All or nothing. ${KEEP_BOOKINGS_RULE} Returns the hours now in effect on these dates. Verified administrator only.`,
       security: PROTECTED,
       requestBody: {
         required: true,
@@ -1164,11 +1186,12 @@ const paths = (): OpenApiDocument["paths"] => ({
             { date: "2027-03-02", closed: true },
             { date: "2027-03-03", useWeekly: true },
           ],
+          keepBookings: true,
         }),
       },
       responses: withAuth(
         {
-          "200": ok("Hours now in effect on these dates", ref("ScheduleDays"), SCHEDULE_DAYS_EXAMPLE),
+          "200": ok("Hours now in effect on these dates, with the bookings left outside", ref("ScheduleDaysChangeResult"), { ...SCHEDULE_DAYS_EXAMPLE, bookings: [] }),
           "400": errors("Invalid body", [validation("days"), INVALID_JSON]),
           "409": errors("Active bookings would fall outside the working hours", [scheduleConflict()]),
         },
@@ -1706,13 +1729,18 @@ const paths = (): OpenApiDocument["paths"] => ({
       tags: ["Admin: schedule"],
       summary: "Set the hours of one date",
       description:
-        "`{ \"closed\": true }` for a day off, or `{ \"intervals\": [...] }` (1–6, not overlapping) for own working hours that replace the weekly rule on that date. Refused if an active booking would fall outside (`409 SCHEDULE_CONFLICT`). Verified administrator only.",
+        `\`{ "closed": true }\` for a day off, or \`{ "intervals": [...] }\` (1–6, not overlapping) for own working hours that replace the weekly rule on that date. ${KEEP_BOOKINGS_RULE} Verified administrator only.`,
       security: PROTECTED,
       parameters: [dateParam],
-      requestBody: { required: true, content: json(input(scheduleExceptionSchema), { intervals: [{ start: "10:00", end: "14:00" }] }) },
+      requestBody: { required: true, content: json(input(scheduleExceptionSchema), { closed: true, keepBookings: true }) },
       responses: withAuth(
         {
-          "200": ok("The exception", ref("ScheduleException"), { date: "2027-03-08", closed: false, intervals: [{ start: "10:00", end: "14:00" }] }),
+          "200": ok("The exception, with the bookings left outside", ref("ScheduleExceptionChangeResult"), {
+            date: "2027-03-08",
+            closed: true,
+            intervals: [],
+            bookings: [OUTSIDE_BOOKING_EXAMPLE],
+          }),
           "400": errors("Invalid date or body", [validation("date"), INVALID_JSON]),
           "409": errors("Active bookings would fall outside the working hours", [scheduleConflict()]),
         },
@@ -1723,13 +1751,23 @@ const paths = (): OpenApiDocument["paths"] => ({
       operationId: "removeScheduleException",
       tags: ["Admin: schedule"],
       summary: "Back to the weekly rule for one date",
-      description: "Also checked for conflicts with active bookings. `removed: false` when there was no exception. Verified administrator only.",
+      description: `\`removed: false\` when there was no exception. ${KEEP_BOOKINGS_RULE} Here \`keepBookings\` is a query parameter (no body): \`?keepBookings=true\`; other values than true/false → \`400 VALIDATION_FAILED\`. Verified administrator only.`,
       security: PROTECTED,
-      parameters: [dateParam],
+      parameters: [
+        dateParam,
+        {
+          name: "keepBookings",
+          in: "query",
+          required: false,
+          description: "true: save even if active bookings are left outside the weekly hours of the date (listed in `bookings`). Default false",
+          schema: { type: "string", enum: ["true", "false"] },
+          example: "true",
+        },
+      ],
       responses: withAuth(
         {
-          "200": ok("Removed", object({ date: { type: "string", format: "date" }, removed: { type: "boolean" } }), { date: "2027-03-08", removed: true }),
-          "400": errors("Invalid date", [validation("date")]),
+          "200": ok("Removed, with the bookings left outside", ref("ScheduleExceptionRemoved"), { date: "2027-03-08", removed: true, bookings: [OUTSIDE_BOOKING_EXAMPLE] }),
+          "400": errors("Invalid date or keepBookings", [validation("date"), validation("keepBookings")]),
           "409": errors("Active bookings would fall outside the working hours", [scheduleConflict()]),
         },
         { ...adminOnly(), "503": [{ message: "The calendar is busy; retry shortly", code: "CALENDAR_BUSY", retryAfterSeconds: 2 }] },
@@ -1794,7 +1832,7 @@ const paths = (): OpenApiDocument["paths"] => ({
       operationId: "cancelAnyBooking",
       tags: ["Admin: bookings"],
       summary: "Cancel a booking (studio)",
-      description: "Before its start; the reason (optional, 1–500 characters) is shown to the client in the email. A repeat answers `changed: false`. Administrators cannot reschedule. Verified administrator only.",
+      description: "Before its start (the client's 2-working-hour limit does not apply); the reason (optional, 1–500 characters) is shown to the client in the email. A repeat answers `changed: false`. Administrators cannot reschedule. Verified administrator only.",
       security: PROTECTED,
       parameters: [bookingIdParam],
       requestBody: { required: false, content: json(input(adminCancelSchema), { reason: "Fermeture exceptionnelle" }) },
@@ -1913,6 +1951,7 @@ function blockConflict(): ErrorExample {
 }
 
 function scheduleConflict(): ErrorExample {
+  // Repeat the same request with keepBookings to save it anyway.
   return {
     message: "The change would leave active bookings outside the working hours; resolve them first",
     code: "SCHEDULE_CONFLICT",
