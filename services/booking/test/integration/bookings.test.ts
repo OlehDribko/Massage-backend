@@ -352,7 +352,7 @@ describe("schedule and availability", () => {
     expect(await slotsOn(serviceId, "2027-03-07")).toEqual([]); // Sunday: no weekly interval
 
     const closed = await request(stack.app).put("/api/admin/schedule/exceptions/2027-03-03").set(asAdmin()).send({ closed: true });
-    expect(closed.body).toEqual({ date: "2027-03-03", closed: true, intervals: [] });
+    expect(closed.body).toEqual({ date: "2027-03-03", closed: true, intervals: [], bookings: [] });
     expect(await slotsOn(serviceId, "2027-03-03")).toEqual([]);
 
     await request(stack.app).put("/api/admin/schedule/exceptions/2027-03-07").set(asAdmin()).send({ intervals: [{ start: "10:00", end: "11:30" }] }).expect(200);

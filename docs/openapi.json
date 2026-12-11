@@ -3924,7 +3924,7 @@
           "Admin: schedule"
         ],
         "summary": "Replace the whole weekly schedule",
-        "description": "All weekly intervals at once (days without intervals are days off). Per weekday at most 6 intervals that must not overlap; start before end. Refused if an active booking would fall outside the working hours (`409 SCHEDULE_CONFLICT` lists them). Dates with an exception keep it. Verified administrator only.",
+        "description": "All weekly intervals at once (days without intervals are days off). Per weekday at most 6 intervals that must not overlap; start before end. Dates with an exception keep it. If an active booking (not yet ended) of a changed date would fall outside the new working hours: without `keepBookings` the change is refused (`409 SCHEDULE_CONFLICT` lists them, nothing saved); the same request with `keepBookings: true` saves it and lists them in `bookings` (always present, [] when none). The bookings stay valid as they are (no change, no event, no email); the new hours apply to new bookings and moves at once. A booking left outside is listed again by every later change of its date. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -3964,6 +3964,9 @@
                       ],
                       "additionalProperties": false
                     }
+                  },
+                  "keepBookings": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -3983,18 +3986,19 @@
                     "start": "14:00",
                     "end": "20:30"
                   }
-                ]
+                ],
+                "keepBookings": true
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "The new schedule",
+            "description": "The new schedule, with the bookings left outside",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schedule"
+                  "$ref": "#/components/schemas/ScheduleChangeResult"
                 },
                 "example": {
                   "timeZone": "Europe/Paris",
@@ -4015,6 +4019,15 @@
                       "date": "2027-03-08",
                       "closed": true,
                       "intervals": []
+                    }
+                  ],
+                  "bookings": [
+                    {
+                      "bookingId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                      "date": "2027-03-08",
+                      "startsAt": "2027-03-08T09:00:00.000Z",
+                      "endsAt": "2027-03-08T10:00:00.000Z",
+                      "serviceName": "Massage example"
                     }
                   ]
                 }
@@ -4441,7 +4454,7 @@
           "Admin: schedule"
         ],
         "summary": "Set the hours of several dates at once (a week, a month)",
-        "description": "1–62 dates, each at most once: `{ \"date\", \"closed\": true }` for a day off, `{ \"date\", \"intervals\": [...] }` (1–6, not overlapping) for own working hours (different on each date if needed), or `{ \"date\", \"useWeekly\": true }` to go back to the weekly rule. All or nothing: refused as a whole if an active booking of any of these dates would fall outside (`409 SCHEDULE_CONFLICT` lists them). Returns the hours now in effect on these dates. Verified administrator only.",
+        "description": "1–62 dates, each at most once: `{ \"date\", \"closed\": true }` for a day off, `{ \"date\", \"intervals\": [...] }` (1–6, not overlapping) for own working hours (different on each date if needed), or `{ \"date\", \"useWeekly\": true }` to go back to the weekly rule. All or nothing. If an active booking (not yet ended) of a changed date would fall outside the new working hours: without `keepBookings` the change is refused (`409 SCHEDULE_CONFLICT` lists them, nothing saved); the same request with `keepBookings: true` saves it and lists them in `bookings` (always present, [] when none). The bookings stay valid as they are (no change, no event, no email); the new hours apply to new bookings and moves at once. A booking left outside is listed again by every later change of its date. Returns the hours now in effect on these dates. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -4532,6 +4545,9 @@
                         }
                       ]
                     }
+                  },
+                  "keepBookings": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -4562,18 +4578,19 @@
                     "date": "2027-03-03",
                     "useWeekly": true
                   }
-                ]
+                ],
+                "keepBookings": true
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Hours now in effect on these dates",
+            "description": "Hours now in effect on these dates, with the bookings left outside",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ScheduleDays"
+                  "$ref": "#/components/schemas/ScheduleDaysChangeResult"
                 },
                 "example": {
                   "timeZone": "Europe/Paris",
@@ -4657,7 +4674,8 @@
                         }
                       ]
                     }
-                  ]
+                  ],
+                  "bookings": []
                 }
               }
             }
@@ -10635,7 +10653,7 @@
           "Admin: schedule"
         ],
         "summary": "Set the hours of one date",
-        "description": "`{ \"closed\": true }` for a day off, or `{ \"intervals\": [...] }` (1–6, not overlapping) for own working hours that replace the weekly rule on that date. Refused if an active booking would fall outside (`409 SCHEDULE_CONFLICT`). Verified administrator only.",
+        "description": "`{ \"closed\": true }` for a day off, or `{ \"intervals\": [...] }` (1–6, not overlapping) for own working hours that replace the weekly rule on that date. If an active booking (not yet ended) of a changed date would fall outside the new working hours: without `keepBookings` the change is refused (`409 SCHEDULE_CONFLICT` lists them, nothing saved); the same request with `keepBookings: true` saves it and lists them in `bookings` (always present, [] when none). The bookings stay valid as they are (no change, no event, no email); the new hours apply to new bookings and moves at once. A booking left outside is listed again by every later change of its date. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -10666,6 +10684,9 @@
                       "closed": {
                         "type": "boolean",
                         "const": true
+                      },
+                      "keepBookings": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -10698,6 +10719,9 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "keepBookings": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -10708,31 +10732,31 @@
                 ]
               },
               "example": {
-                "intervals": [
-                  {
-                    "start": "10:00",
-                    "end": "14:00"
-                  }
-                ]
+                "closed": true,
+                "keepBookings": true
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "The exception",
+            "description": "The exception, with the bookings left outside",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ScheduleException"
+                  "$ref": "#/components/schemas/ScheduleExceptionChangeResult"
                 },
                 "example": {
                   "date": "2027-03-08",
-                  "closed": false,
-                  "intervals": [
+                  "closed": true,
+                  "intervals": [],
+                  "bookings": [
                     {
-                      "start": "10:00",
-                      "end": "14:00"
+                      "bookingId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                      "date": "2027-03-08",
+                      "startsAt": "2027-03-08T09:00:00.000Z",
+                      "endsAt": "2027-03-08T10:00:00.000Z",
+                      "serviceName": "Massage example"
                     }
                   ]
                 }
@@ -10905,7 +10929,7 @@
           "Admin: schedule"
         ],
         "summary": "Back to the weekly rule for one date",
-        "description": "Also checked for conflicts with active bookings. `removed: false` when there was no exception. Verified administrator only.",
+        "description": "`removed: false` when there was no exception. If an active booking (not yet ended) of a changed date would fall outside the new working hours: without `keepBookings` the change is refused (`409 SCHEDULE_CONFLICT` lists them, nothing saved); the same request with `keepBookings: true` saves it and lists them in `bookings` (always present, [] when none). The bookings stay valid as they are (no change, no event, no email); the new hours apply to new bookings and moves at once. A booking left outside is listed again by every later change of its date. Here `keepBookings` is a query parameter (no body): `?keepBookings=true`; other values than true/false → `400 VALIDATION_FAILED`. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -10922,39 +10946,48 @@
               "format": "date"
             },
             "example": "2027-03-08"
+          },
+          {
+            "name": "keepBookings",
+            "in": "query",
+            "required": false,
+            "description": "true: save even if active bookings are left outside the weekly hours of the date (listed in `bookings`). Default false",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "example": "true"
           }
         ],
         "responses": {
           "200": {
-            "description": "Removed",
+            "description": "Removed, with the bookings left outside",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "date": {
-                      "type": "string",
-                      "format": "date"
-                    },
-                    "removed": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "date",
-                    "removed"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "#/components/schemas/ScheduleExceptionRemoved"
                 },
                 "example": {
                   "date": "2027-03-08",
-                  "removed": true
+                  "removed": true,
+                  "bookings": [
+                    {
+                      "bookingId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                      "date": "2027-03-08",
+                      "startsAt": "2027-03-08T09:00:00.000Z",
+                      "endsAt": "2027-03-08T10:00:00.000Z",
+                      "serviceName": "Massage example"
+                    }
+                  ]
                 }
               }
             }
           },
           "400": {
-            "description": "Invalid date",
+            "description": "Invalid date or keepBookings",
             "content": {
               "application/json": {
                 "schema": {
@@ -10968,7 +11001,7 @@
                       "errors": [
                         {
                           "field": [
-                            "date"
+                            "keepBookings"
                           ],
                           "message": "Invalid input"
                         }
@@ -16233,6 +16266,111 @@
         ],
         "additionalProperties": false
       },
+      "ScheduleChangeResult": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string",
+            "const": "Europe/Paris"
+          },
+          "weekly": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "weekday": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 7,
+                  "description": "ISO weekday, 1 = Monday … 7 = Sunday"
+                },
+                "start": {
+                  "type": "string",
+                  "description": "Local time of the studio, HH:MM (00:00–24:00)",
+                  "examples": [
+                    "09:00"
+                  ]
+                },
+                "end": {
+                  "type": "string",
+                  "description": "Local time of the studio, HH:MM (00:00–24:00)",
+                  "examples": [
+                    "09:00"
+                  ]
+                }
+              },
+              "required": [
+                "weekday",
+                "start",
+                "end"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleException"
+            },
+            "description": "Exceptions from today on"
+          },
+          "bookings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bookingId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+                  "examples": [
+                    "2027-03-02"
+                  ]
+                },
+                "startsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "endsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "serviceName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bookingId",
+                "date",
+                "startsAt",
+                "endsAt",
+                "serviceName"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Always present. Active bookings (not yet ended) of the changed dates left outside the new working hours (only with keepBookings; [] otherwise or when none): they stay valid, unchanged, and no email is sent; contact the clients"
+          }
+        },
+        "required": [
+          "timeZone",
+          "weekly",
+          "exceptions",
+          "bookings"
+        ],
+        "additionalProperties": false
+      },
       "ScheduleException": {
         "type": "object",
         "properties": {
@@ -16279,6 +16417,175 @@
           "date",
           "closed",
           "intervals"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduleExceptionChangeResult": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+            "examples": [
+              "2027-03-02"
+            ]
+          },
+          "closed": {
+            "type": "boolean"
+          },
+          "intervals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "type": "string",
+                  "description": "Local time of the studio, HH:MM (00:00–24:00)",
+                  "examples": [
+                    "09:00"
+                  ]
+                },
+                "end": {
+                  "type": "string",
+                  "description": "Local time of the studio, HH:MM (00:00–24:00)",
+                  "examples": [
+                    "09:00"
+                  ]
+                }
+              },
+              "required": [
+                "start",
+                "end"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "bookings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bookingId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+                  "examples": [
+                    "2027-03-02"
+                  ]
+                },
+                "startsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "endsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "serviceName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bookingId",
+                "date",
+                "startsAt",
+                "endsAt",
+                "serviceName"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Always present. Active bookings (not yet ended) of the changed dates left outside the new working hours (only with keepBookings; [] otherwise or when none): they stay valid, unchanged, and no email is sent; contact the clients"
+          }
+        },
+        "required": [
+          "date",
+          "closed",
+          "intervals",
+          "bookings"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduleExceptionRemoved": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+            "examples": [
+              "2027-03-02"
+            ]
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "false when the date had no exception"
+          },
+          "bookings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bookingId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+                  "examples": [
+                    "2027-03-02"
+                  ]
+                },
+                "startsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "endsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "serviceName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bookingId",
+                "date",
+                "startsAt",
+                "endsAt",
+                "serviceName"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Always present. Active bookings (not yet ended) of the changed dates left outside the new working hours (only with keepBookings; [] otherwise or when none): they stay valid, unchanged, and no email is sent; contact the clients"
+          }
+        },
+        "required": [
+          "date",
+          "removed",
+          "bookings"
         ],
         "additionalProperties": false
       },
@@ -16444,6 +16751,75 @@
         "required": [
           "timeZone",
           "days"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduleDaysChangeResult": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string",
+            "const": "Europe/Paris"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleDay"
+            }
+          },
+          "bookings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bookingId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "Local date of the studio (Europe/Paris), YYYY-MM-DD",
+                  "examples": [
+                    "2027-03-02"
+                  ]
+                },
+                "startsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "endsAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Moment in UTC, ISO 8601 with Z",
+                  "examples": [
+                    "2027-03-02T08:00:00.000Z"
+                  ]
+                },
+                "serviceName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bookingId",
+                "date",
+                "startsAt",
+                "endsAt",
+                "serviceName"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Always present. Active bookings (not yet ended) of the changed dates left outside the new working hours (only with keepBookings; [] otherwise or when none): they stay valid, unchanged, and no email is sent; contact the clients"
+          }
+        },
+        "required": [
+          "timeZone",
+          "days",
+          "bookings"
         ],
         "additionalProperties": false
       },

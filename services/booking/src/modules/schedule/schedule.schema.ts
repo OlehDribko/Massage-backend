@@ -34,18 +34,26 @@ const weeklyIntervalSchema = z
 export type WeeklyInterval = MinuteInterval & { weekday: number };
 
 /** The whole weekly schedule, replaced at once. Weekdays: 1 = Monday … 7 = Sunday. */
+/**
+ * Keep the bookings a schedule change leaves outside the working hours
+ * (second step after 409 SCHEDULE_CONFLICT): the change is saved and they
+ * are listed in `bookings`. Optional, default false.
+ */
+const keepBookingsField = z.boolean().optional();
+
 export const weeklyScheduleSchema = z
-  .object({ intervals: z.array(weeklyIntervalSchema).max(7 * MAX_INTERVALS_PER_DAY) })
+  .object({ intervals: z.array(weeklyIntervalSchema).max(7 * MAX_INTERVALS_PER_DAY), keepBookings: keepBookingsField })
   .strict()
-  .transform((body): WeeklyInterval[] =>
-    body.intervals.map((interval) => ({
+  .transform((body): { intervals: WeeklyInterval[]; keepBookings: boolean } => ({
+    intervals: body.intervals.map((interval) => ({
       weekday: interval.weekday,
       startMinute: interval.start,
       endMinute: interval.end,
     })),
-  )
+    keepBookings: body.keepBookings ?? false,
+  }))
   .refine(
-    (intervals) =>
+    ({ intervals }) =>
       [1, 2, 3, 4, 5, 6, 7].every((weekday) => {
         const day = intervals.filter((interval) => interval.weekday === weekday);
         return day.length <= MAX_INTERVALS_PER_DAY && noOverlap(day);
@@ -56,13 +64,16 @@ export const weeklyScheduleSchema = z
 /** One date: `{ "closed": true }` (day off) or its own working intervals. */
 export const scheduleExceptionSchema = z
   .union([
-    z.object({ closed: z.literal(true) }).strict(),
+    z.object({ closed: z.literal(true), keepBookings: keepBookingsField }).strict(),
     z
-      .object({ intervals: z.array(intervalSchema).min(1).max(MAX_INTERVALS_PER_DAY) })
+      .object({ intervals: z.array(intervalSchema).min(1).max(MAX_INTERVALS_PER_DAY), keepBookings: keepBookingsField })
       .strict()
       .refine((body) => noOverlap(body.intervals), { message: "intervals must not overlap", path: ["intervals"] }),
   ])
-  .transform((body): MinuteInterval[] => ("intervals" in body ? body.intervals : []));
+  .transform((body): { intervals: MinuteInterval[]; keepBookings: boolean } => ({
+    intervals: "intervals" in body ? body.intervals : [],
+    keepBookings: body.keepBookings ?? false,
+  }));
 
 /** At most this many dates in one change or one view: a whole month (or a week) with room to spare. */
 export const MAX_DAYS_PER_REQUEST = 62;
@@ -94,13 +105,19 @@ const dayChangeSchema = z
  * `{ "date", "intervals": [...] }` or `{ "date", "useWeekly": true }`. Each date at most once.
  */
 export const scheduleDaysSchema = z
-  .object({ days: z.array(dayChangeSchema).min(1).max(MAX_DAYS_PER_REQUEST) })
+  .object({ days: z.array(dayChangeSchema).min(1).max(MAX_DAYS_PER_REQUEST), keepBookings: keepBookingsField })
   .strict()
   .refine((body) => new Set(body.days.map((day) => day.date)).size === body.days.length, {
     message: "each date at most once",
     path: ["days"],
   })
-  .transform((body) => body.days);
+  .transform((body) => ({ changes: body.days, keepBookings: body.keepBookings ?? false }));
+
+/** `?keepBookings=true|false` of DELETE /exceptions/:date (no body there). */
+export const keepBookingsQuerySchema = z
+  .enum(["true", "false"], { error: "must be true or false" })
+  .optional()
+  .transform((value) => value === "true");
 
 /** Dates to close or reopen: 1–62 distinct dates (any dates, e.g. picked in a month view). */
 export const scheduleClosuresSchema = z

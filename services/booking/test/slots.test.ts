@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cancellationAllowed, phaseOf, rescheduleAllowed } from "../src/modules/bookings/booking.rules.js";
 import { DEFAULT_BOOKING_RULES as RULES } from "../src/modules/schedule/booking-rules.js";
-import { scheduleExceptionSchema, weeklyScheduleSchema } from "../src/modules/schedule/schedule.schema.js";
+import { keepBookingsQuerySchema, scheduleDaysSchema, scheduleExceptionSchema, weeklyScheduleSchema } from "../src/modules/schedule/schedule.schema.js";
 import {
   bookingWindow,
   daySlots,
@@ -193,10 +193,13 @@ describe("existing booking rules", () => {
 describe("schedule input validation", () => {
   it("accepts HH:MM up to 24:00 and rejects overlaps and reversed intervals", () => {
     const ok = weeklyScheduleSchema.safeParse({ intervals: [{ weekday: 1, start: "09:00", end: "13:00" }, { weekday: 1, start: "14:00", end: "24:00" }] });
-    expect(ok.success && ok.data).toEqual([
-      { weekday: 1, startMinute: 540, endMinute: 780 },
-      { weekday: 1, startMinute: 840, endMinute: 1440 },
-    ]);
+    expect(ok.success && ok.data).toEqual({
+      intervals: [
+        { weekday: 1, startMinute: 540, endMinute: 780 },
+        { weekday: 1, startMinute: 840, endMinute: 1440 },
+      ],
+      keepBookings: false,
+    });
     expect(weeklyScheduleSchema.safeParse({ intervals: [{ weekday: 1, start: "09:00", end: "13:00" }, { weekday: 1, start: "12:00", end: "15:00" }] }).success).toBe(false);
     expect(weeklyScheduleSchema.safeParse({ intervals: [{ weekday: 8, start: "09:00", end: "13:00" }] }).success).toBe(false);
     expect(weeklyScheduleSchema.safeParse({ intervals: [{ weekday: 1, start: "13:00", end: "09:00" }] }).success).toBe(false);
@@ -205,10 +208,29 @@ describe("schedule input validation", () => {
 
   it("an exception is either a day off or its own intervals", () => {
     const closed = scheduleExceptionSchema.safeParse({ closed: true });
-    expect(closed.success && closed.data).toEqual([]);
+    expect(closed.success && closed.data).toEqual({ intervals: [], keepBookings: false });
     const custom = scheduleExceptionSchema.safeParse({ intervals: [{ start: "10:00", end: "12:00" }] });
-    expect(custom.success && custom.data).toEqual([{ startMinute: 600, endMinute: 720 }]);
+    expect(custom.success && custom.data).toEqual({ intervals: [{ startMinute: 600, endMinute: 720 }], keepBookings: false });
     expect(scheduleExceptionSchema.safeParse({ intervals: [] }).success).toBe(false);
     expect(scheduleExceptionSchema.safeParse({ closed: false }).success).toBe(false);
+  });
+
+  it("keepBookings: an optional boolean in the body of weekly, days and one date; the query value of DELETE is true or false", () => {
+    expect(weeklyScheduleSchema.parse({ intervals: [], keepBookings: true })).toEqual({ intervals: [], keepBookings: true });
+    expect(scheduleExceptionSchema.parse({ closed: true, keepBookings: true })).toEqual({ intervals: [], keepBookings: true });
+    expect(scheduleDaysSchema.parse({ days: [{ date: "2027-03-02", closed: true }], keepBookings: true })).toEqual({
+      changes: [{ date: "2027-03-02", kind: "exception", intervals: [] }],
+      keepBookings: true,
+    });
+    expect(scheduleDaysSchema.parse({ days: [{ date: "2027-03-02", useWeekly: true }] }).keepBookings).toBe(false);
+    for (const bad of ["true", 1, null]) {
+      expect(weeklyScheduleSchema.safeParse({ intervals: [], keepBookings: bad }).success, String(bad)).toBe(false);
+    }
+    expect(keepBookingsQuerySchema.parse(undefined)).toBe(false);
+    expect(keepBookingsQuerySchema.parse("false")).toBe(false);
+    expect(keepBookingsQuerySchema.parse("true")).toBe(true);
+    for (const bad of ["yes", "1", "TRUE", ""]) {
+      expect(keepBookingsQuerySchema.safeParse(bad).success, bad).toBe(false);
+    }
   });
 });

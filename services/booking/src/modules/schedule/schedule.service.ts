@@ -48,12 +48,16 @@ export type BookingOnDate = ScheduleConflict & { date: LocalDate };
 export type ScheduleService = ReturnType<typeof createScheduleService>;
 
 /**
- * Weekly schedule and date exceptions (admin). A change never silently
- * cancels or damages a booking: if an active booking (not yet ended) would
- * no longer lie inside the working intervals of its date, the change is
- * refused with 409 SCHEDULE_CONFLICT listing those bookings; the admin first
- * decides their fate (e.g. cancels them) and then retries. Checked and
- * written under the calendar lock, so no booking can slip in between.
+ * Weekly schedule and date exceptions (admin). A change never cancels or
+ * damages a booking. Two steps (owner's decision 2026-12-11): if an active
+ * booking (not yet ended) would no longer lie inside the working intervals
+ * of its date, the change is refused with 409 SCHEDULE_CONFLICT listing
+ * those bookings; the same change with keepBookings is saved and returns
+ * them (`bookings`) so the admin can contact the clients. The bookings stay
+ * valid as they are (no write, no event, no email); new hours apply to new
+ * bookings and moves at once. A booking already left outside is listed again
+ * by every later change of its date. Checked and written under the calendar
+ * lock, so no booking can slip in between.
  */
 export const createScheduleService = ({
   prisma,
@@ -76,7 +80,7 @@ export const createScheduleService = ({
   const conflictsWith = async (
     tx: Tx,
     newIntervalsOf: (date: LocalDate) => MinuteInterval[] | undefined,
-  ): Promise<ScheduleConflict[]> => {
+  ): Promise<BookingOnDate[]> => {
     const current = now();
     const bookings = await activeBookingTimes(tx, { from: current });
     return bookings
@@ -90,56 +94,75 @@ export const createScheduleService = ({
       })
       .map((booking) => ({
         bookingId: booking.id,
+        date: localDateOf(booking.startsAt),
         startsAt: booking.startsAt.toISOString(),
         endsAt: booking.endsAt.toISOString(),
         serviceName: booking.serviceName,
       }));
   };
 
-  const refuseIfConflicts = (conflicts: ScheduleConflict[]): void => {
-    if (conflicts.length > 0) {
+  /**
+   * Without keepBookings, bookings left outside refuse the change (409, the
+   * conflicts as before, without `date`); with it they are returned to be
+   * listed in the response.
+   */
+  const outsideBookings = (outside: BookingOnDate[], keepBookings: boolean): BookingOnDate[] => {
+    if (outside.length > 0 && !keepBookings) {
+      const conflicts: ScheduleConflict[] = outside.map(({ bookingId, startsAt, endsAt, serviceName }) => ({ bookingId, startsAt, endsAt, serviceName }));
       throw new AppError(409, "The change would leave active bookings outside the working hours; resolve them first", {
         code: "SCHEDULE_CONFLICT",
         details: { conflicts },
       });
     }
+    return outside;
   };
 
   const getWeekly = (): Promise<WeeklyInterval[]> => loadWeekly(prisma);
 
   const listExceptions = (range: { from: LocalDate; to?: LocalDate }) => loadExceptions(prisma, range);
 
-  /** Replaces the whole weekly schedule. Dates with an exception are not affected by it. */
-  const setWeekly = (intervals: WeeklyInterval[]): Promise<void> =>
+  /**
+   * Replaces the whole weekly schedule. Dates with an exception are not
+   * affected by it. Returns the bookings left outside (with keepBookings).
+   */
+  const setWeekly = (intervals: WeeklyInterval[], keepBookings: boolean): Promise<BookingOnDate[]> =>
     calendar(async (tx) => {
       const exceptions = await loadExceptions(tx, { from: localDateOf(now()) });
-      refuseIfConflicts(
+      const bookings = outsideBookings(
         await conflictsWith(tx, (date) =>
           exceptions.has(date) ? undefined : dayScheduleOf(date, intervals, new Map()).intervals,
         ),
+        keepBookings,
       );
       await replaceWeekly(tx, intervals);
+      return bookings;
     });
 
-  /** Own intervals for one date; [] = day off. */
-  const setException = (date: LocalDate, intervals: MinuteInterval[]): Promise<void> =>
+  /** Own intervals for one date; [] = day off. Returns the bookings left outside (with keepBookings). */
+  const setException = (date: LocalDate, intervals: MinuteInterval[], keepBookings: boolean): Promise<BookingOnDate[]> =>
     calendar(async (tx) => {
-      refuseIfConflicts(
+      const bookings = outsideBookings(
         await conflictsWith(tx, (bookingDate) => (bookingDate === date ? intervals : undefined)),
+        keepBookings,
       );
       await putException(tx, date, intervals);
+      return bookings;
     });
 
-  /** Back to the weekly rule for that date. false when there was no exception. */
-  const removeException = (date: LocalDate): Promise<boolean> =>
+  /**
+   * Back to the weekly rule for that date (removed: false when there was no
+   * exception). Returns the bookings left outside (with keepBookings).
+   */
+  const removeException = (date: LocalDate, keepBookings: boolean): Promise<{ removed: boolean; bookings: BookingOnDate[] }> =>
     calendar(async (tx) => {
       const weekly = await loadWeekly(tx);
-      refuseIfConflicts(
+      const bookings = outsideBookings(
         await conflictsWith(tx, (bookingDate) =>
           bookingDate === date ? dayScheduleOf(date, weekly, new Map()).intervals : undefined,
         ),
+        keepBookings,
       );
-      return deleteException(tx, date);
+      return { removed: await deleteException(tx, date), bookings };
     });
 
   const dayStart = (date: LocalDate): Date => localDateTimeToInstant(date, 0, rules.timeZone);
@@ -231,10 +254,11 @@ export const createScheduleService = ({
 
   /**
    * Several dates at once, all or nothing: own intervals ([] = day off) or
-   * back to the weekly rule. Refused as a whole if an active booking of any of
-   * them would fall outside. Returns the hours now in effect on these dates.
+   * back to the weekly rule. Without keepBookings refused as a whole if an
+   * active booking of any of them would fall outside. Returns the hours now
+   * in effect on these dates and the bookings left outside.
    */
-  const setDays = (changes: DayChange[]): Promise<DayView[]> =>
+  const setDays = (changes: DayChange[], keepBookings: boolean): Promise<{ days: DayView[]; bookings: BookingOnDate[] }> =>
     calendar(async (tx) => {
       const weekly = await loadWeekly(tx);
       const exceptions = new Map<LocalDate, MinuteInterval[]>();
@@ -247,11 +271,12 @@ export const createScheduleService = ({
         }
       }
       const changed = new Set(changes.map((change) => change.date));
-      refuseIfConflicts(
+      const bookings = outsideBookings(
         await conflictsWith(tx, (date) => (changed.has(date) ? dayScheduleOf(date, weekly, exceptions).intervals : undefined)),
+        keepBookings,
       );
       await putDays(tx, { exceptions, weekly: backToWeekly });
-      return viewsOf(tx, [...changed]);
+      return { days: await viewsOf(tx, [...changed]), bookings };
     });
 
   return { getWeekly, listExceptions, setWeekly, setException, removeException, getDays, setDays, closeDates, reopenDates };
