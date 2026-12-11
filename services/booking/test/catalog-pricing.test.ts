@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bookingPriceAt, pricingAt, saleAt, storedBookingPrice, type SalePeriod } from "../src/modules/catalog/pricing.js";
-import { saleDatesOf, salePeriodOf, saleStatus } from "../src/modules/catalog/service-sale.service.js";
+import { saleDatesOf, salePeriodOf, saleStartingNoEarlierThan, saleStatus } from "../src/modules/catalog/service-sale.service.js";
 import { localDateTimeToInstant } from "../src/modules/schedule/zoned-time.js";
 
 // Seasonal sales (owner's decisions 2026-12-01): a booking gets the price of
@@ -106,5 +106,26 @@ describe("the price of a new booking: the sale covering its start at booking tim
   it("a stored booking shows its own price; one from before sales shows it as regular", () => {
     expect(storedBookingPrice({ priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900 })).toEqual({ priceCents: 6900, regularPriceCents: 8500, salePriceCents: 6900 });
     expect(storedBookingPrice({ priceCents: 6500, regularPriceCents: null, salePriceCents: null })).toEqual({ priceCents: 6500, regularPriceCents: 6500, salePriceCents: null });
+  });
+});
+
+describe("a sale written today starts no earlier than now", () => {
+  const at = (date: string, minutes: number) => localDateTimeToInstant(date, minutes, PARIS);
+
+  it("from a future date: 00:00 of it, as salePeriodOf", () => {
+    const now = at("2027-03-01", 14 * 60 + 5);
+    expect(saleStartingNoEarlierThan("2027-03-02", "2027-03-04", PARIS, now)).toEqual(salePeriodOf("2027-03-02", "2027-03-04", PARIS));
+  });
+
+  it("from today: now, same end; the dates stay today to the last date", () => {
+    const now = at("2027-03-01", 14 * 60 + 5);
+    const period = saleStartingNoEarlierThan("2027-03-01", "2027-03-01", PARIS, now);
+    expect(period).toEqual({ startsAt: now, endsAt: at("2027-03-02", 0) });
+    expect(saleDatesOf(period, PARIS)).toEqual({ startsOn: "2027-03-01", endsOn: "2027-03-01" });
+  });
+
+  it("exactly at 00:00 of the first date: 00:00", () => {
+    const midnight = at("2027-03-01", 0);
+    expect(saleStartingNoEarlierThan("2027-03-01", "2027-03-01", PARIS, midnight).startsAt).toEqual(midnight);
   });
 });

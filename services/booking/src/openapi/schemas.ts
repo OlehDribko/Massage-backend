@@ -140,7 +140,7 @@ export const publicServiceSchema = z
       .array(
         z.strictObject({
           salePriceCents: cents,
-          startsAt: instant.meta({ description: "Start of the period (00:00 Paris of its first date), inclusive" }),
+          startsAt: instant.meta({ description: "Start of the period, inclusive: 00:00 Paris of its first date, or the moment the sale was written when that date was today" }),
           endsAt: instant.meta({ description: "End of the period (24:00 Paris of its last date, or the moment it was ended early), exclusive" }),
         }),
       )
@@ -590,7 +590,7 @@ export const adminSaleSchema = z
     salePriceCents: cents.meta({ description: "Sale price, integer euro cents (> 0 and below the regular price when set)" }),
     startsOn: localDate.meta({ description: "First date (Europe/Paris), inclusive: from 00:00; today or later when set" }),
     endsOn: localDate.meta({ description: "Last date (Europe/Paris), inclusive: until 24:00 (the date of the early end when ended early)" }),
-    startsAt: instant.meta({ description: "Start of the period, inclusive" }),
+    startsAt: instant.meta({ description: "Start of the period, inclusive: 00:00 Paris of startsOn, or the moment the sale was written (created or moved to start today) when startsOn was today" }),
     endsAt: instant.meta({ description: "End of the period, exclusive (the moment of the early end when ended early)" }),
     status: z.enum(["scheduled", "active", "finished"]).meta({ description: "By the server clock: not started, running, over" }),
     endedEarlyAt: instant.nullable().meta({ description: "When the admin ended it early; otherwise null" }),
