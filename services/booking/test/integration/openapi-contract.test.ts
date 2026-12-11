@@ -107,6 +107,8 @@ describe("documented responses (catalogue, availability, bookings, administratio
     expect(service.service).toMatchObject({ priceCents: 8500, effectivePriceCents: 6900, salePriceCents: 6900 });
     expect(sales).toHaveLength(1);
     // Ending it is the last sale call here; the bookings below are priced regularly.
+    // A sale from today starts when created (06:00:00): end it a moment later, as a real "Cancel" would.
+    stack.setNow("2027-03-01T06:00:01Z");
     adminSaleResultSchema.parse((await request(stack.app).post(`/api/admin/service-sales/${sales[0]?.id ?? ""}/end`).set(admin).expect(200)).body);
 
     // Admin schedule.
