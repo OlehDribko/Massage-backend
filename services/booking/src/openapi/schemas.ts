@@ -368,7 +368,7 @@ export const clientBookingSchema = z
           .meta({ description: "Last moment at which rescheduling is possible, INCLUSIVE (possible while now <= it): the current start could still be booked as a new one, i.e. at least 2 working hours (working intervals of the current schedule minus closed dates and blocks) remain before startsAt. Exact instant, UTC; null when cancelled" }),
         cancelUntil: instant
           .nullable()
-          .meta({ description: "Cancelling is possible while now is strictly before this moment (= startsAt); null when cancelled" }),
+          .meta({ description: "Last moment at which the client can cancel online, INCLUSIVE (possible while now <= it): the same instant as rescheduleUntil (2 working hours before startsAt). Exact instant, UTC; null when cancelled" }),
       })
       .meta({ description: "Time limits of the client's own actions, for display. May lie in the past; allowedActions and the server decide" }),
     notification: clientNotificationSchema.nullable().meta({ description: "null when booking emails are off on this server" }),
