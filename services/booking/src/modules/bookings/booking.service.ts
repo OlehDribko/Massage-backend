@@ -12,7 +12,7 @@ import type { BookingRules } from "../schedule/booking-rules.js";
 import { postgresErrorCode, type CalendarTransaction, type Tx } from "../schedule/calendar-transaction.js";
 import { addDays, localDateTimeToInstant, minutesToMs, type LocalDate } from "../schedule/zoned-time.js";
 import { recordBookingEvent } from "./booking.events.js";
-import { cancellationAllowed, rescheduleAllowed, rescheduleRange } from "./booking.rules.js";
+import { adminCancellationAllowed, clientChangeAllowed, rescheduleRange } from "./booking.rules.js";
 import type { CreateBookingRequest } from "./booking.schema.js";
 
 export type BookingWithHistory = Booking & { timeChanges: BookingTimeChange[] };
@@ -208,7 +208,7 @@ export const createBookingService = ({
       }
       const current = now();
       const working = await loadWorkingTime(tx, { ...rescheduleRange(current, [booking.startsAt], rules), timeZone: rules.timeZone });
-      if (!rescheduleAllowed(booking.startsAt, current, rules, working)) {
+      if (!clientChangeAllowed(booking.startsAt, current, rules, working)) {
         throw new AppError(409, "A booking can be moved only while at least 2 working hours remain before it", {
           code: "RESCHEDULE_WINDOW_CLOSED",
         });
@@ -269,7 +269,15 @@ export const createBookingService = ({
       return { booking, changed: false };
     }
     const current = now();
-    if (!cancellationAllowed(booking.startsAt, current)) {
+    if (by === "client") {
+      // The client's limit is the one of rescheduling (clientChangeAllowed): both close at the same moment.
+      const working = await loadWorkingTime(tx, { ...rescheduleRange(current, [booking.startsAt], rules), timeZone: rules.timeZone });
+      if (!clientChangeAllowed(booking.startsAt, current, rules, working)) {
+        throw new AppError(409, "A booking can be cancelled online only while at least 2 working hours remain before it", {
+          code: "CANCELLATION_WINDOW_CLOSED",
+        });
+      }
+    } else if (!adminCancellationAllowed(booking.startsAt, current)) {
       throw new AppError(409, "A booking can be cancelled only before it starts", {
         code: "CANCELLATION_WINDOW_CLOSED",
       });
@@ -297,7 +305,7 @@ export const createBookingService = ({
     return { booking: updated, changed: true };
   };
 
-  /** The client cancels their own booking, any time before it starts. */
+  /** The client cancels their own booking while at least 2 working hours remain before it (the reschedule limit). */
   const cancelOwn = (client: UserProfile, id: string): Promise<WriteResult> =>
     calendar(async (tx) => {
       const booking = await loadOwn(tx, client, id);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cancellationAllowed, phaseOf, rescheduleAllowed } from "../src/modules/bookings/booking.rules.js";
+import { adminCancellationAllowed, clientChangeAllowed, clientChangeDeadline, phaseOf } from "../src/modules/bookings/booking.rules.js";
 import { DEFAULT_BOOKING_RULES as RULES } from "../src/modules/schedule/booking-rules.js";
 import { keepBookingsQuerySchema, scheduleDaysSchema, scheduleExceptionSchema, weeklyScheduleSchema } from "../src/modules/schedule/schedule.schema.js";
 import {
@@ -156,18 +156,26 @@ describe("existing booking rules", () => {
   const minus = (ms: number) => new Date(start.getTime() - ms);
   const H2 = 2 * 3_600_000;
 
-  it("rescheduling needs at least 2 working hours, like a new booking; exactly 2 is enough (continuous working time)", () => {
+  it("the client's changes (moving and cancelling) need at least 2 working hours, like a new booking; exactly 2 is enough (continuous working time)", () => {
     const working = continuous(new Date("2027-03-01T00:00:00Z"));
-    expect(rescheduleAllowed(start, minus(H2 + 1), RULES, working)).toBe(true);
-    expect(rescheduleAllowed(start, minus(H2), RULES, working)).toBe(true);
-    expect(rescheduleAllowed(start, minus(H2 - 1), RULES, working)).toBe(false);
+    expect(clientChangeAllowed(start, minus(H2 + 1), RULES, working)).toBe(true);
+    expect(clientChangeAllowed(start, minus(H2), RULES, working)).toBe(true);
+    expect(clientChangeAllowed(start, minus(H2 - 1), RULES, working)).toBe(false);
   });
 
-  it("cancelling is allowed until the start, even a minute before, never from the start on", () => {
-    expect(cancellationAllowed(start, minus(60_000))).toBe(true);
-    expect(cancellationAllowed(start, minus(1))).toBe(true);
-    expect(cancellationAllowed(start, start)).toBe(false);
-    expect(cancellationAllowed(start, new Date(start.getTime() + 1))).toBe(false);
+  it("one limit for both client actions: the deadline is the last allowed moment (inclusive)", () => {
+    const working = continuous(new Date("2027-03-01T00:00:00Z"));
+    const until = clientChangeDeadline(start, RULES, working);
+    expect(until).toEqual(minus(H2));
+    expect(clientChangeAllowed(start, until, RULES, working)).toBe(true);
+    expect(clientChangeAllowed(start, new Date(until.getTime() + 1), RULES, working)).toBe(false);
+  });
+
+  it("the admin cancels until the start, even a minute before, never from the start on", () => {
+    expect(adminCancellationAllowed(start, minus(60_000))).toBe(true);
+    expect(adminCancellationAllowed(start, minus(1))).toBe(true);
+    expect(adminCancellationAllowed(start, start)).toBe(false);
+    expect(adminCancellationAllowed(start, new Date(start.getTime() + 1))).toBe(false);
   });
 
   it("phase is derived from the clock", () => {

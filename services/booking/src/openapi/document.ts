@@ -441,7 +441,7 @@ const BOOKING_EXAMPLE = {
   allowedActions: { reschedule: true, cancel: true },
   history: [{ type: "created", at: "2027-03-01T07:00:00.000Z" }],
   createdAt: "2027-03-01T07:00:00.000Z",
-  deadlines: { rescheduleUntil: "2027-03-01T17:30:00.000Z", cancelUntil: "2027-03-02T08:00:00.000Z" },
+  deadlines: { rescheduleUntil: "2027-03-01T17:30:00.000Z", cancelUntil: "2027-03-01T17:30:00.000Z" },
   notification: { event: "created", status: "accepted", reason: null },
 };
 const CANCELLED_DEADLINES = { rescheduleUntil: null, cancelUntil: null };
@@ -616,8 +616,8 @@ Integer **euro cents**, currency \`EUR\` (8500 = 85,00 €).
 - **Latest start ${clock(rules.latestStartMinuteOfDay)}** local time (inclusive).
 - **Working time** = the working intervals of the schedule (weekly rules or the exception of a date) minus closed dates and calendar blocks. Nights, non-working hours, days off and closed dates do not count; other clients' bookings do not reduce it.
 - A new start (booking or rescheduling) needs at least **${hours(rules.minLeadWorkingMinutes)} of working time** between now and the start (exactly ${hours(rules.minLeadWorkingMinutes)} is enough; otherwise \`SLOT_UNAVAILABLE\` \`too_soon\`) and must be before the end of the local day **today + ${String(rules.horizonDays)} days**. Example with a 09:00–19:00 schedule: at 18:00 the earliest start is 10:00 the next working day.
-- **Rescheduling** by the client follows **the same rule**: allowed while the current start could still be booked as a new one, i.e. at least **${hours(rules.minLeadWorkingMinutes)} of working time** remain before it (exactly ${hours(rules.minLeadWorkingMinutes)} is enough). \`deadlines.rescheduleUntil\` is the last such moment, **inclusive** (possible while now ≤ it); \`deadlines.cancelUntil\` is exclusive (now < it). The service and the agreed price stay.
-- **Cancelling** (client or admin) only **before the start**.
+- **Rescheduling** by the client follows **the same rule**: allowed while the current start could still be booked as a new one, i.e. at least **${hours(rules.minLeadWorkingMinutes)} of working time** remain before it (exactly ${hours(rules.minLeadWorkingMinutes)} is enough). \`deadlines.rescheduleUntil\` is the last such moment, **inclusive** (possible while now ≤ it). The service and the agreed price stay.
+- **Cancelling by the client** closes **at the same moment** as rescheduling: \`deadlines.cancelUntil\` = \`deadlines.rescheduleUntil\`, inclusive; later \`409 CANCELLATION_WINDOW_CLOSED\` (the site then shows the studio's contacts). **Cancelling by the admin**: any time **before the start**.
 
 ## Idempotency-Key
 Required on \`POST /api/bookings\`, \`POST /api/gift-card-requests\` and \`POST /api/admin/schedule/blocks\` (the same rules; below for bookings; for blocks see that operation): 8–128 characters \`[A-Za-z0-9_-]\` (a UUID fits), one per booking attempt of the client. A repeat with the same key and the same request returns the original booking (\`200\`, header \`Idempotent-Replayed: true\`) with its original price, even after a sale has ended; no second booking or event. The same key with a different request is \`422 IDEMPOTENCY_KEY_REUSED\`. Rescheduling and cancelling are idempotent without a key: a repeat answers \`changed: false\`.
@@ -1058,7 +1058,7 @@ const paths = (): OpenApiDocument["paths"] => ({
       operationId: "cancelOwnBooking",
       tags: ["Bookings"],
       summary: "Cancel an own booking",
-      description: "Any time before the start. Body empty or `{}`. Frees the time; the booking stays in the history. A repeat answers `changed: false`. Owner only (guests included).",
+      description: `While at least ${hours(rules.minLeadWorkingMinutes)} of working time remain before the start: the same limit as rescheduling (until \`deadlines.cancelUntil\` = \`deadlines.rescheduleUntil\`, inclusive); later \`409 CANCELLATION_WINDOW_CLOSED\`. Body empty or \`{}\`. Frees the time; the booking stays in the history. A repeat answers \`changed: false\` (also after the limit). Owner only (guests included).`,
       security: PROTECTED,
       parameters: [bookingIdParam],
       requestBody: { required: false, content: json({ type: "object", additionalProperties: false }, {}) },
@@ -1070,7 +1070,9 @@ const paths = (): OpenApiDocument["paths"] => ({
           }),
           "400": errors("Invalid body", [validation("x"), INVALID_JSON]),
           "404": errors("Not found (or not yours)", [{ message: "Booking not found", code: "BOOKING_NOT_FOUND" }]),
-          "409": errors("Already started", [{ message: "A booking can be cancelled only before it starts", code: "CANCELLATION_WINDOW_CLOSED" }]),
+          "409": errors("Less than 2 working hours before the start", [
+            { message: "A booking can be cancelled online only while at least 2 working hours remain before it", code: "CANCELLATION_WINDOW_CLOSED" },
+          ]),
         },
         { "503": [{ message: "The calendar is busy; retry shortly", code: "CALENDAR_BUSY", retryAfterSeconds: 2 }] },
       ),
@@ -1830,7 +1832,7 @@ const paths = (): OpenApiDocument["paths"] => ({
       operationId: "cancelAnyBooking",
       tags: ["Admin: bookings"],
       summary: "Cancel a booking (studio)",
-      description: "Before its start; the reason (optional, 1–500 characters) is shown to the client in the email. A repeat answers `changed: false`. Administrators cannot reschedule. Verified administrator only.",
+      description: "Before its start (the client's 2-working-hour limit does not apply); the reason (optional, 1–500 characters) is shown to the client in the email. A repeat answers `changed: false`. Administrators cannot reschedule. Verified administrator only.",
       security: PROTECTED,
       parameters: [bookingIdParam],
       requestBody: { required: false, content: json(input(adminCancelSchema), { reason: "Fermeture exceptionnelle" }) },
