@@ -1,6 +1,6 @@
 import type { GiftCard } from "../../../generated/prisma/client.js";
 import { localDateFromDb, type LocalDate } from "../../schedule/zoned-time.js";
-import { peopleOf } from "./issued-card.events.js";
+import { abonnementOf, peopleOf } from "./issued-card.events.js";
 import type { GiftCardSender } from "./issued-card.schema.js";
 import type { GiftCardEmails, GiftCardWithEmails } from "./issued-card.service.js";
 
@@ -10,11 +10,13 @@ type Person = { firstName: string; lastName: string; email: string };
 export type GiftCardView = {
   id: string;
   serialNumber: string;
-  kind: "service" | "amount";
+  kind: "service" | "amount" | "abonnement";
   /** service cards: the service at issue (snapshot); null for amount cards. */
   service: { id: string; name: string; durationMinutes: number } | null;
-  /** amount cards: integer euro cents; null for service cards. */
+  /** amount cards: integer euro cents; null for the other kinds. */
   amountCents: number | null;
+  /** abonnement cards: the package as chosen (snapshot); null for the other kinds. */
+  abonnement: { name: string; sessions: number; durationMinutes: number } | null;
   /**
    * The giver: null when none was given, or once the retention purge erased
    * the names and emails (personalDataErasedAt tells which); any field may be null.
@@ -44,6 +46,7 @@ export const toGiftCardView = ({ card, emails }: GiftCardWithEmails): GiftCardVi
   kind: card.kind,
   service: serviceOf(card),
   amountCents: card.amountCents,
+  abonnement: abonnementOf(card),
   sender: peopleOf(card)?.sender ?? null,
   recipient: peopleOf(card)?.recipient ?? null,
   issuedOn: localDateFromDb(card.issuedOn),

@@ -12,6 +12,7 @@ const payload = (overrides: Partial<IssuedGiftCardPayload> = {}): IssuedGiftCard
   kind: "service",
   service: { name: "Tuina", durationMinutes: 60 },
   amountCents: null,
+  abonnement: null,
   sender: { firstName: "Marie", lastName: "Dupont", email: "marie@example.invalid" },
   recipient: { firstName: "Paul", lastName: "Martin", email: "paul@example.invalid" },
   issuedOn: "2026-12-02",
@@ -54,6 +55,29 @@ describe("request validation", () => {
     expect(issueGiftCardSchema.safeParse({ kind: "amount", amountCents: 120.5, ...people }).success).toBe(false);
     const parsed = issueGiftCardSchema.parse({ kind: "amount", amountCents: 12000, ...people });
     expect(parsed.sender?.email).toBe("marie@example.invalid");
+  });
+
+  it("an abonnement card: a one-line name (1–120), 2–50 sessions, 15–240 minutes; nothing else", () => {
+    const people = { serialNumber: "CC-2", recipient: { firstName: "Paul", lastName: "Martin", email: "paul@example.invalid" } };
+    const abonnement = { name: "  Abonnement Massage Tuina ", sessions: 5, durationMinutes: 60 };
+    const parsed = issueGiftCardSchema.parse({ kind: "abonnement", abonnement, ...people });
+    expect(parsed.kind === "abonnement" && parsed.abonnement).toEqual({ name: "Abonnement Massage Tuina", sessions: 5, durationMinutes: 60 });
+    for (const bad of [
+      { ...abonnement, name: "" },
+      { ...abonnement, name: "a\nb" },
+      { ...abonnement, name: "x".repeat(121) },
+      { ...abonnement, sessions: 1 },
+      { ...abonnement, sessions: 51 },
+      { ...abonnement, sessions: 5.5 },
+      { ...abonnement, durationMinutes: 10 },
+      { ...abonnement, durationMinutes: 300 },
+      { ...abonnement, priceCents: 36000 },
+      { name: "Abonnement" },
+    ]) {
+      expect(issueGiftCardSchema.safeParse({ kind: "abonnement", abonnement: bad, ...people }).success, JSON.stringify(bad)).toBe(false);
+    }
+    expect(issueGiftCardSchema.safeParse({ kind: "abonnement", ...people }).success).toBe(false);
+    expect(issueGiftCardSchema.safeParse({ kind: "abonnement", abonnement, amountCents: 100, ...people }).success).toBe(false);
   });
 
   it("the giver is optional: absent, null, {} or blanks mean none; each field optional; blanks are missing", () => {
@@ -116,6 +140,14 @@ describe("gift card emails (Figma 1040:1748 / 1040:1824)", () => {
     expect(email.text).toContain("À utiliser pour : Le soin de votre choix\nValeur : 120 €");
   });
 
+  it("to the receiver, abonnement card: its name and sessions × duration, no price", () => {
+    const email = renderIssuedGiftCardEmail(payload({ kind: "abonnement", service: null, abonnement: { name: "Abonnement Massage Tuina", sessions: 5, durationMinutes: 60 } }), TEST_BRAND);
+    expect(email.text).toMatch(/Abonnement : Abonnement Massage Tuina\nSéances : 5 × 1\sh/);
+    expect(email.html).toContain("Abonnement Massage Tuina");
+    expect(email.html).toMatch(/5 × 1\sh/);
+    expect(email.text).not.toMatch(/€/);
+  });
+
   it("to the receiver without a giver's name: the giver is not mentioned at all", () => {
     for (const sender of [null, { firstName: null, lastName: null, email: "marie@example.invalid" }]) {
       const email = renderIssuedGiftCardEmail(payload({ sender }), TEST_BRAND);
@@ -162,5 +194,16 @@ describe("gift card emails (Figma 1040:1748 / 1040:1824)", () => {
     // An email to a giver without an address is inconsistent.
     expect(parseIssuedGiftCardEvent({ ...sent, payload: payload({ audience: "sender", sender: null }) })).toEqual({ ok: false, reason: "inconsistent_payload" });
     expect(parseIssuedGiftCardEvent({ ...row, type: "gift_card.other", payload: payload() })).toEqual({ ok: false, reason: "unsupported_event_type" });
+    // Events of earlier releases have no abonnement field.
+    const earlier: Record<string, unknown> = { ...payload() };
+    delete earlier.abonnement;
+    expect(parseIssuedGiftCardEvent({ ...sent, payload: earlier })).toEqual({ ok: true, payload: payload() });
+    // Abonnement cards: their own type, and only with their package.
+    const abonnement = payload({ kind: "abonnement", service: null, abonnement: { name: "Abonnement Massage Tuina", sessions: 5, durationMinutes: 60 } });
+    const aboRow = { ...row, type: "gift_card.abonnement_sent" };
+    expect(parseIssuedGiftCardEvent({ ...aboRow, payload: abonnement }).ok).toBe(true);
+    expect(parseIssuedGiftCardEvent({ ...sent, payload: abonnement })).toEqual({ ok: false, reason: "inconsistent_payload" });
+    expect(parseIssuedGiftCardEvent({ ...aboRow, payload: payload() })).toEqual({ ok: false, reason: "inconsistent_payload" });
+    expect(parseIssuedGiftCardEvent({ ...aboRow, payload: payload({ kind: "abonnement", service: null }) })).toEqual({ ok: false, reason: "inconsistent_payload" });
   });
 });

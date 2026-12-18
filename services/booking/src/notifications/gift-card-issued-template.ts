@@ -29,9 +29,16 @@ const contactLine = (icon: string, alt: string, text: string, brand: Brand): str
 
 /** The card's fields: [label, value] pairs as shown. */
 const cardFields = (payload: IssuedGiftCardPayload): { what: [string, string]; worth: [string, string] } =>
-  payload.service === null
-    ? { what: ["À utiliser pour", "Le soin de votre choix"], worth: ["Valeur", formatEuros(payload.amountCents ?? 0)] }
-    : { what: ["Massage", oneLine(payload.service.name)], worth: ["Durée", formatHours(payload.service.durationMinutes)] };
+  payload.abonnement !== null
+    ? // No mock-up for a package (2026-12-18): the massage card's layout, the
+      // number of sessions × their duration in place of the duration.
+      {
+        what: ["Abonnement", oneLine(payload.abonnement.name)],
+        worth: ["Séances", `${payload.abonnement.sessions} × ${formatHours(payload.abonnement.durationMinutes)}`],
+      }
+    : payload.service === null
+      ? { what: ["À utiliser pour", "Le soin de votre choix"], worth: ["Valeur", formatEuros(payload.amountCents ?? 0)] }
+      : { what: ["Massage", oneLine(payload.service.name)], worth: ["Durée", formatHours(payload.service.durationMinutes)] };
 
 export const giftCardBlock = (payload: IssuedGiftCardPayload, brand: Brand): BrandBlock => {
   const giverRaw = giverName(payload);

@@ -18,8 +18,14 @@ import type { GiftCardSender } from "./issued-card.schema.js";
  * gift_card.issued events of earlier releases are still read.
  */
 export const ISSUED_GIFT_CARD_EVENT = "gift_card.sent";
-/** Both event types of the card's emails (earlier releases wrote gift_card.issued). */
-export const GIFT_CARD_EMAIL_EVENT_TYPES = ["gift_card.issued", "gift_card.sent"];
+/**
+ * The emails of an abonnement card (2026-12-18): their own type, which
+ * releases before it skip (they know only service and amount cards) instead
+ * of marking the event invalid during a rolling deploy.
+ */
+export const ABONNEMENT_GIFT_CARD_EVENT = "gift_card.abonnement_sent";
+/** Every event type of the card's emails (earlier releases wrote gift_card.issued). */
+export const GIFT_CARD_EMAIL_EVENT_TYPES = ["gift_card.issued", "gift_card.sent", "gift_card.abonnement_sent"];
 export const ISSUED_GIFT_CARD_AGGREGATE = "gift_card";
 export const ISSUED_GIFT_CARD_SCHEMA_VERSION = 1;
 
@@ -28,9 +34,11 @@ export type GiftCardAudience = "sender" | "recipient";
 export type IssuedGiftCardPayloadV1 = {
   giftCardId: string;
   serialNumber: string;
-  kind: "service" | "amount";
+  kind: "service" | "amount" | "abonnement";
   service: { name: string; durationMinutes: number } | null;
   amountCents: number | null;
+  /** abonnement cards (gift_card.abonnement_sent only); null otherwise. */
+  abonnement: { name: string; sessions: number; durationMinutes: number } | null;
   /** null when no giver was given; any field may be null. */
   sender: GiftCardSender | null;
   recipient: { firstName: string; lastName: string; email: string };
@@ -57,6 +65,12 @@ export const audiencesFor = (card: { senderEmail: string | null; recipientEmail:
 
 type Person = { firstName: string; lastName: string; email: string };
 
+/** The package of an abonnement card (snapshot); null for the other kinds. */
+export const abonnementOf = (card: GiftCard): { name: string; sessions: number; durationMinutes: number } | null =>
+  card.kind === "abonnement" && card.abonnementName !== null && card.sessions !== null && card.durationMinutes !== null
+    ? { name: card.abonnementName, sessions: card.sessions, durationMinutes: card.durationMinutes }
+    : null;
+
 /** The giver (null when none was given) and the receiver; null once the retention purge erased them. */
 export const peopleOf = (card: GiftCard): { sender: GiftCardSender | null; recipient: Person } | null => {
   if (card.personalDataErasedAt !== null || card.recipientFirstName === null || card.recipientLastName === null || card.recipientEmail === null) {
@@ -79,6 +93,7 @@ export const recordIssuedGiftCardEvents = async (
   if (people === null) {
     throw new Error("gift card personal data erased: nothing to email");
   }
+  const type = card.kind === "abonnement" ? ABONNEMENT_GIFT_CARD_EVENT : ISSUED_GIFT_CARD_EVENT;
   for (const audience of audiences) {
     const payload: IssuedGiftCardPayloadV1 = {
       giftCardId: card.id,
@@ -86,6 +101,7 @@ export const recordIssuedGiftCardEvents = async (
       kind: card.kind,
       service: card.kind === "service" && card.serviceName !== null && card.durationMinutes !== null ? { name: card.serviceName, durationMinutes: card.durationMinutes } : null,
       amountCents: card.amountCents,
+      abonnement: abonnementOf(card),
       sender: people.sender,
       recipient: people.recipient,
       issuedOn: localDateFromDb(card.issuedOn),
@@ -95,12 +111,12 @@ export const recordIssuedGiftCardEvents = async (
     };
     await tx.outboxEvent.create({
       data: {
-        type: ISSUED_GIFT_CARD_EVENT,
+        type,
         schemaVersion: ISSUED_GIFT_CARD_SCHEMA_VERSION,
         aggregateType: ISSUED_GIFT_CARD_AGGREGATE,
         aggregateId: card.id,
         // One event per write and recipient: a repeated request adds none.
-        dedupeKey: `${ISSUED_GIFT_CARD_EVENT}:${card.id}:${key}:${audience}`,
+        dedupeKey: `${type}:${card.id}:${key}:${audience}`,
         payload,
         occurredAt: at,
       },

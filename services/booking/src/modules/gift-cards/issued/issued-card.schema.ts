@@ -18,6 +18,18 @@ const nameSchema = z
 
 const emailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email({ error: "must be an email address" }));
 
+/** A package of sessions (« abonnement », « cure »), as the admin chose it on the site's list. */
+const abonnementSchema = z.strictObject({
+  name: z
+    .string()
+    .trim()
+    .min(1, { error: "must not be empty" })
+    .max(120, { error: "at most 120 characters" })
+    .refine((value) => !/[\r\n]/.test(value), { error: "must be a single line" }),
+  sessions: z.int({ error: "must be a whole number" }).min(2, { error: "at least 2" }).max(50, { error: "at most 50" }),
+  durationMinutes: z.int({ error: "must be a whole number of minutes" }).min(15, { error: "at least 15" }).max(240, { error: "at most 240" }),
+});
+
 const personSchema = z.strictObject({ firstName: nameSchema, lastName: nameSchema, email: emailSchema });
 
 /** Optional field: "" and blanks mean the same as a missing one (null); otherwise `schema` applies. */
@@ -61,6 +73,7 @@ export const issueGiftCardSchema = z.discriminatedUnion("kind", [
     amountCents: z.int({ error: "must be a whole number of cents" }).min(1, { error: "must be more than 0" }).max(10_000_000, { error: "is too large" }),
     ...common,
   }),
+  z.strictObject({ kind: z.literal("abonnement"), abonnement: abonnementSchema, ...common }),
 ]);
 
 export type IssueGiftCardRequest = z.output<typeof issueGiftCardSchema>;
