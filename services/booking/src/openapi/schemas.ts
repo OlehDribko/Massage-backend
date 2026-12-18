@@ -480,12 +480,16 @@ export const giftCardSchema = z
   .strictObject({
     id: uuid,
     serialNumber: z.string().meta({ description: "As typed by the admin (trimmed); unique regardless of case" }),
-    kind: z.enum(["service", "amount"]),
+    kind: z.enum(["service", "amount", "abonnement"]),
     service: z
       .strictObject({ id: uuid, name: z.string(), durationMinutes: z.int() })
       .nullable()
-      .meta({ description: "service cards: the service at issue (snapshot); null for amount cards" }),
-    amountCents: cents.nullable().meta({ description: "amount cards: integer euro cents; null for service cards" }),
+      .meta({ description: "service cards: the service at issue (snapshot); null for the other kinds" }),
+    amountCents: cents.nullable().meta({ description: "amount cards: integer euro cents; null for the other kinds" }),
+    abonnement: z
+      .strictObject({ name: z.string(), sessions: z.int(), durationMinutes: z.int() })
+      .nullable()
+      .meta({ description: "abonnement cards: the package as the admin chose it (name, number of sessions, duration of one session); null for the other kinds" }),
     sender: giftCardSender.nullable().meta({
       description:
         "Who gives the card (optional): null when no giver was given, or once erased (retention: 12 months after validUntil; personalDataErasedAt tells which); any field may be null",

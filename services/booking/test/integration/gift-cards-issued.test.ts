@@ -126,6 +126,52 @@ describe("issuing a card", () => {
     expect(reversed.body).toMatchObject({ code: "VALIDATION_FAILED", errors: [{ field: ["validUntil"] }] });
   });
 
+  it("abonnement card: the package as given, no service or amount; its own event type; emails name it with sessions × duration", async () => {
+    const abonnement = { name: "Abonnement Massage Tuina", sessions: 5, durationMinutes: 60 };
+    const created = await issue({ kind: "abonnement", abonnement, serialNumber: "CC-2026-0010", ...people });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ giftCard: { kind: "abonnement", service: null, amountCents: null, abonnement } });
+    const card = cardOf(created);
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent" WHERE type = 'gift_card.abonnement_sent'`)).toBe(2);
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent" WHERE type = 'gift_card.sent'`)).toBe(0);
+
+    // An older process does not know the type: it leaves the events for this one.
+    const older = createWorker({
+      prisma: database.prisma,
+      provider: fake.provider,
+      logger: createCapturingLogger().logger,
+      workerId: "worker-older",
+      studioEmail: "studio@example.invalid",
+      senderName: "Studio",
+      recipientAllowlist: null,
+      brand: TEST_BRAND,
+      tuning: DEFAULT_TUNING,
+      handledEventTypes: ["booking.created", "booking.rescheduled", "booking.cancelled", "gift_card_request.created", "gift_card_request.received", "gift_card.issued", "gift_card.sent"],
+      now,
+    });
+    expect(await older.tick()).toEqual({ planned: 0, handled: 0 });
+
+    await worker().tick();
+    expect(fake.sent).toHaveLength(2);
+    for (const email of fake.sent) {
+      expect(email.text).toMatch(/Abonnement : Abonnement Massage Tuina\nSéances : 5 × 1\sh/);
+      expect(email.text).not.toMatch(/€/);
+    }
+    expect((await getCard(card.id)).emails).toMatchObject({ sender: { status: "sent" }, recipient: { status: "sent" } });
+    // Listed and resent like the other kinds.
+    const list = await request(stack.app).get(api).set(bearer(users.admin)).expect(200);
+    expect(list.body).toMatchObject({ giftCards: [{ id: card.id, kind: "abonnement", abonnement }] });
+    await resend(card.id, "recipient").expect(200);
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent" WHERE type = 'gift_card.abonnement_sent'`)).toBe(3);
+  });
+
+  it("abonnement card: the database refuses a package without its sessions or with a service", async () => {
+    await issue({ kind: "abonnement", abonnement: { name: "Abonnement", sessions: 5, durationMinutes: 60 }, serialNumber: "CC-X", ...people }).expect(201);
+    for (const change of [`"sessions" = NULL`, `"abonnementName" = NULL`, `"durationMinutes" = NULL`, `"amountCents" = 100`, `"sessions" = 1`]) {
+      await expect(stack.db.query("admin", `UPDATE "GiftCard" SET ${change}`), change).rejects.toThrow(/GiftCard_kind/);
+    }
+  });
+
   it("the same address for both: one email, the receiver's", async () => {
     const same = { ...people, sender: { ...people.sender, email: "paul@example.invalid" } };
     const card = cardOf(await issue({ kind: "amount", amountCents: 12000, serialNumber: "CC-1", ...same }));

@@ -17,9 +17,11 @@ import type { InvalidEventReason } from "./event-contract.js";
 export const ISSUED_GIFT_CARD_AGGREGATE = "gift_card";
 /** Earlier releases (giver required). */
 export const ISSUED_GIFT_CARD = "gift_card.issued";
-/** This release (giver optional). */
+/** Giver optional (2026-12-02): service and amount cards. */
 export const SENT_GIFT_CARD = "gift_card.sent";
-export const GIFT_CARD_EMAIL_EVENT_TYPES: readonly string[] = [ISSUED_GIFT_CARD, SENT_GIFT_CARD];
+/** Abonnement cards (2026-12-18); releases before it skip the type. */
+export const ABONNEMENT_GIFT_CARD = "gift_card.abonnement_sent";
+export const GIFT_CARD_EMAIL_EVENT_TYPES: readonly string[] = [ISSUED_GIFT_CARD, SENT_GIFT_CARD, ABONNEMENT_GIFT_CARD];
 const SUPPORTED_SCHEMA_VERSION = 1;
 
 const localDate = z.iso.date();
@@ -31,9 +33,14 @@ const sender = z.object({ firstName: optionalText, lastName: optionalText, email
 export const issuedGiftCardPayloadSchema = z.object({
   giftCardId: z.uuid(),
   serialNumber: z.string().min(1),
-  kind: z.enum(["service", "amount"]),
+  kind: z.enum(["service", "amount", "abonnement"]),
   service: z.object({ name: z.string().min(1), durationMinutes: z.int().positive() }).nullable(),
   amountCents: z.int().positive().nullable(),
+  /** Absent in events of earlier releases (service and amount cards only). */
+  abonnement: z
+    .object({ name: z.string().min(1), sessions: z.int().positive(), durationMinutes: z.int().positive() })
+    .nullable()
+    .default(null),
   sender,
   recipient: person,
   issuedOn: localDate,
@@ -71,7 +78,12 @@ export const parseIssuedGiftCardEvent = (row: {
     payload.giftCardId === row.aggregateId &&
     // An email to the giver needs the giver's address.
     (payload.audience === "recipient" || (payload.sender?.email ?? null) !== null) &&
-    (payload.kind === "service" ? payload.service !== null && payload.amountCents === null : payload.service === null && payload.amountCents !== null);
+    (row.type === ABONNEMENT_GIFT_CARD) === (payload.kind === "abonnement") &&
+    (payload.kind === "service"
+      ? payload.service !== null && payload.amountCents === null && payload.abonnement === null
+      : payload.kind === "amount"
+        ? payload.service === null && payload.amountCents !== null && payload.abonnement === null
+        : payload.service === null && payload.amountCents === null && payload.abonnement !== null);
   return consistent ? { ok: true, payload } : { ok: false, reason: "inconsistent_payload" };
 };
 

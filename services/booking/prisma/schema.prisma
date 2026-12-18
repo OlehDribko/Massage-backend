@@ -642,6 +642,10 @@ enum GiftCardKind {
   service
   // An amount in integer euro cents.
   amount
+  // A package of sessions of one duration (owner's decision 2026-12-18): its
+  // name, number of sessions and duration as the admin chose them (the
+  // packages are listed by the site, not in this database).
+  abonnement
 }
 
 model GiftCard {
@@ -656,6 +660,9 @@ model GiftCard {
   serviceName          String?
   durationMinutes      Int?
   amountCents          Int?
+  // abonnement cards: the package's name (one line, 1–120) and its number of sessions (2–50).
+  abonnementName       String?
+  sessions             Int?
   // Names and emails of the giver and the receiver; erased (all null) by the
   // retention purge 12 months after validUntil (personalDataErasedAt set).
   senderFirstName      String?

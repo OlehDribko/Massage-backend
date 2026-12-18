@@ -57,6 +57,7 @@ const card = (overrides: Partial<IssuedGiftCardPayload> = {}): IssuedGiftCardPay
   kind: "service",
   service: { name: "Massage Tuina", durationMinutes: 60 },
   amountCents: null,
+  abonnement: null,
   sender: { firstName: "Marie", lastName: "Dupont", email: "marie@example.invalid" },
   recipient: { firstName: "Paul", lastName: "Martin", email: "paul@example.invalid" },
   issuedOn: "2026-12-02",
@@ -105,6 +106,7 @@ const previews: [name: string, email: RenderedEmail][] = [
   // No giver given (owner's decision 2026-12-02): the giver is not mentioned.
   ["gift-card-to-recipient-no-giver", renderIssuedGiftCardEmail(card({ sender: null }), BRAND)],
   ["gift-card-to-sender-no-name", renderIssuedGiftCardEmail(card({ audience: "sender", sender: { firstName: null, lastName: null, email: "marie@example.invalid" } }), BRAND)],
+  ["gift-card-to-recipient-abonnement", renderIssuedGiftCardEmail(card({ kind: "abonnement", service: null, abonnement: { name: "Abonnement Massage Tuina", sessions: 5, durationMinutes: 60 } }), BRAND)],
   ["gift-card-to-sender-amount", renderIssuedGiftCardEmail(card({ audience: "sender", kind: "amount", service: null, amountCents: 12000 }), BRAND)],
 ];
 

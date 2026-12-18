@@ -6224,7 +6224,7 @@
           "Admin: gift cards"
         ],
         "summary": "Issue a gift card and email it",
-        "description": "A card sold outside the site (no payment, no code here). `kind: \"service\"` with `serviceId` (a bookable service = massage + duration; its name and duration are kept on the card; unknown or archived: `404 SERVICE_NOT_FOUND`) or `kind: \"amount\"` with `amountCents` (> 0, whole cents). `serialNumber`: 1–40 letters, digits, `-`, `/` or spaces, trimmed, unique regardless of case (`409 GIFT_CARD_SERIAL_TAKEN`). `recipient` (required): first and last name (1–80), email. `sender` (optional): absent, `null`, `{}` or only empty strings mean no giver (`sender: null` in the card); otherwise each of `firstName`, `lastName` (1–80) and `email` is optional, an empty string meaning the same as a missing field. Without the giver's name the receiver's email does not mention the giver; the giver gets an email only with an address of their own. `issuedOn` (Paris date, default today); `validUntil` (default `issuedOn` + 6 calendar months, the last day of the month when that day does not exist; not before `issuedOn`). Optional `giftCardRequestId` (an existing request). Retention: 12 months after `validUntil` the names and emails are erased (`sender` and `recipient` become `null`, `personalDataErasedAt` is set); number, kind, service or amount, dates and author stay. The emails (giver and receiver; only the receiver's when the giver has no address or the same one) are queued in the outbox in the same transaction and sent by the notifications worker; in a test environment only to approved test addresses. Requires `Idempotency-Key`: a repeat returns the card (`200`, `Idempotent-Replayed: true`) and queues nothing; the same key with another body is `422 IDEMPOTENCY_KEY_REUSED`. Verified administrator only.",
+        "description": "A card sold outside the site (no payment, no code here). `kind: \"service\"` with `serviceId` (a bookable service = massage + duration; its name and duration are kept on the card; unknown or archived: `404 SERVICE_NOT_FOUND`) or `kind: \"amount\"` with `amountCents` (> 0, whole cents) or `kind: \"abonnement\"` with `abonnement` `{ name, sessions, durationMinutes }` (a package of sessions as listed by the site, kept as given: name one line 1–120, sessions 2–50, minutes 15–240; its emails show the name and \"sessions × duration\", no price). `serialNumber`: 1–40 letters, digits, `-`, `/` or spaces, trimmed, unique regardless of case (`409 GIFT_CARD_SERIAL_TAKEN`). `recipient` (required): first and last name (1–80), email. `sender` (optional): absent, `null`, `{}` or only empty strings mean no giver (`sender: null` in the card); otherwise each of `firstName`, `lastName` (1–80) and `email` is optional, an empty string meaning the same as a missing field. Without the giver's name the receiver's email does not mention the giver; the giver gets an email only with an address of their own. `issuedOn` (Paris date, default today); `validUntil` (default `issuedOn` + 6 calendar months, the last day of the month when that day does not exist; not before `issuedOn`). Optional `giftCardRequestId` (an existing request). Retention: 12 months after `validUntil` the names and emails are erased (`sender` and `recipient` become `null`, `personalDataErasedAt` is set); number, kind, service, amount or abonnement, dates and author stay. The emails (giver and receiver; only the receiver's when the giver has no address or the same one) are queued in the outbox in the same transaction and sent by the notifications worker; in a test environment only to approved test addresses. Requires `Idempotency-Key`: a repeat returns the card (`200`, `Idempotent-Replayed: true`) and queues nothing; the same key with another body is `422 IDEMPOTENCY_KEY_REUSED`. Verified administrator only.",
         "security": [
           {
             "firebaseIdToken": []
@@ -6415,6 +6415,111 @@
                       "recipient"
                     ],
                     "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "abonnement"
+                      },
+                      "abonnement": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "sessions": {
+                            "type": "integer",
+                            "minimum": 2,
+                            "maximum": 50
+                          },
+                          "durationMinutes": {
+                            "type": "integer",
+                            "minimum": 15,
+                            "maximum": 240
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "sessions",
+                          "durationMinutes"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "serialNumber": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40,
+                        "pattern": "^[\\p{L}\\p{N}/ -]+$"
+                      },
+                      "sender": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "firstName": {
+                                "type": "string"
+                              },
+                              "lastName": {
+                                "type": "string"
+                              },
+                              "email": {
+                                "type": "string"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "recipient": {
+                        "type": "object",
+                        "properties": {
+                          "firstName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "lastName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "email": {
+                            "type": "string",
+                            "maxLength": 254
+                          }
+                        },
+                        "required": [
+                          "firstName",
+                          "lastName",
+                          "email"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "issuedOn": {
+                        "type": "string"
+                      },
+                      "validUntil": {
+                        "type": "string"
+                      },
+                      "giftCardRequestId": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "abonnement",
+                      "serialNumber",
+                      "recipient"
+                    ],
+                    "additionalProperties": false
                   }
                 ]
               },
@@ -6464,6 +6569,7 @@
                       "durationMinutes": 60
                     },
                     "amountCents": null,
+                    "abonnement": null,
                     "sender": {
                       "firstName": "Marie",
                       "lastName": "Dupont",
@@ -6515,6 +6621,7 @@
                       "durationMinutes": 60
                     },
                     "amountCents": null,
+                    "abonnement": null,
                     "sender": {
                       "firstName": "Marie",
                       "lastName": "Dupont",
@@ -6794,6 +6901,7 @@
                         "durationMinutes": 60
                       },
                       "amountCents": null,
+                      "abonnement": null,
                       "sender": {
                         "firstName": "Marie",
                         "lastName": "Dupont",
@@ -6995,6 +7103,7 @@
                       "durationMinutes": 60
                     },
                     "amountCents": null,
+                    "abonnement": null,
                     "sender": {
                       "firstName": "Marie",
                       "lastName": "Dupont",
@@ -7225,6 +7334,7 @@
                       "durationMinutes": 60
                     },
                     "amountCents": null,
+                    "abonnement": null,
                     "sender": {
                       "firstName": "Marie",
                       "lastName": "Dupont",
@@ -15871,7 +15981,8 @@
             "type": "string",
             "enum": [
               "service",
-              "amount"
+              "amount",
+              "abonnement"
             ]
           },
           "service": {
@@ -15901,7 +16012,7 @@
                 "type": "null"
               }
             ],
-            "description": "service cards: the service at issue (snapshot); null for amount cards"
+            "description": "service cards: the service at issue (snapshot); null for the other kinds"
           },
           "amountCents": {
             "anyOf": [
@@ -15914,7 +16025,35 @@
                 "type": "null"
               }
             ],
-            "description": "amount cards: integer euro cents; null for service cards"
+            "description": "amount cards: integer euro cents; null for the other kinds"
+          },
+          "abonnement": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "sessions": {
+                    "type": "integer"
+                  },
+                  "durationMinutes": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "name",
+                  "sessions",
+                  "durationMinutes"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "abonnement cards: the package as the admin chose it (name, number of sessions, duration of one session); null for the other kinds"
           },
           "sender": {
             "anyOf": [
@@ -16141,6 +16280,7 @@
           "kind",
           "service",
           "amountCents",
+          "abonnement",
           "sender",
           "recipient",
           "issuedOn",
