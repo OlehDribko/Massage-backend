@@ -11,21 +11,46 @@ import { giverName, type IssuedGiftCardPayload } from "./gift-card-issued-contra
 
 const fullName = (person: { firstName: string; lastName: string }): string => oneLine(`${person.firstName} ${person.lastName}`);
 
-const label = (text: string): string =>
-  `<div style="font-family:${SANS};font-size:11px;line-height:1.4;font-weight:600;letter-spacing:.66px;text-transform:uppercase;color:${BRAND.muted}">${escapeHtml(text)}</div>`;
-const value = (text: string): string =>
-  `<div style="padding:4px 0 0;font-family:${SANS};font-size:16px;line-height:1.4;font-weight:500;color:${BRAND.dark}">${escapeHtml(text)}</div>`;
+/* Figma « Email / Carte cadeau (e-carte) » 1040:1747, style Photo
+ * (instances 1046:7134 massage, 1040:1856 amount), 480 × 561: built as rows
+ * of one table, each with its own side borders, so that the notches of the
+ * dashed line (1048:1748/1749) can replace the border there. */
 
-/** Two fields side by side (one under the other on a phone). */
-const pair = (left: [string, string], right: [string, string]): string =>
+const CARD_WIDTH = 480;
+const PAD = 28;
+const INNER = CARD_WIDTH - 2 * PAD;
+const LINE = `1px solid ${BRAND.border}`;
+const SIDES = `border-left:${LINE};border-right:${LINE}`;
+
+const label = (text: string): string =>
+  `<div style="font-family:${SANS};font-size:11px;line-height:1.5;font-weight:600;letter-spacing:.66px;text-transform:uppercase;color:${BRAND.muted}">${escapeHtml(text)}</div>`;
+const value = (text: string): string =>
+  `<div style="padding:4px 0 0;font-family:${SANS};font-size:16px;line-height:1.5;font-weight:500;letter-spacing:.16px;color:${BRAND.dark}">${escapeHtml(text)}</div>`;
+const field = ([name, text]: [string, string]): string => `${label(name)}${value(text)}`;
+
+/** « Gift »: the first field takes the room, the second its own width at the right (24 px apart). */
+const giftRow = (left: [string, string], right: [string, string]): string =>
   `<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>` +
-  `<td class="stack" valign="top" style="padding:0 12px 0 0">${label(left[0])}${value(left[1])}</td>` +
-  `<td class="stack pair-right" valign="top" style="padding:0">${label(right[0])}${value(right[1])}</td>` +
+  `<td valign="top" width="100%" style="padding:0 24px 0 0">${field(left)}</td>` +
+  `<td valign="top" style="padding:0;white-space:nowrap">${field(right)}</td>` +
   `</tr></table>`;
 
-const contactLine = (icon: string, alt: string, text: string, brand: Brand): string =>
-  `<tr><td width="16" valign="middle" style="width:16px;padding:6px 8px 0 0">${img(`${brand.assetsUrl}/${icon}`, 16, 16, alt)}</td>` +
-  `<td valign="middle" style="padding:6px 0 0;font-family:${SANS};font-size:12px;line-height:1.4;color:${BRAND.text}">${escapeHtml(text)}</td></tr>`;
+/** « Meta »: two equal columns 24 px apart. */
+const metaRow = (left: [string, string], right: [string, string]): string => {
+  const half = (INNER - 24) / 2;
+  return (
+    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>` +
+    `<td valign="top" width="${String(half + 24)}" style="width:50%;padding:0 24px 0 0">${field(left)}</td>` +
+    `<td valign="top" width="${String(half)}" style="width:50%;padding:0">${field(right)}</td>` +
+    `</tr></table>`
+  );
+};
+
+const gap = (height: number): string => `<div style="height:${String(height)}px;line-height:${String(height)}px;font-size:0">&nbsp;</div>`;
+
+const contactLine = (icon: string, alt: string, text: string, brand: Brand, first: boolean): string =>
+  `<tr><td width="16" valign="middle" style="width:16px;padding:${first ? "0" : "8px"} 8px 0 0">${img(`${brand.assetsUrl}/${icon}`, 16, 16, alt)}</td>` +
+  `<td valign="middle" style="padding:${first ? "0" : "8px"} 0 0;font-family:${SANS};font-size:12px;line-height:1.5;letter-spacing:.12px;color:${BRAND.text}">${escapeHtml(text)}</td></tr>`;
 
 /** The card's fields: [label, value] pairs as shown. */
 const cardFields = (payload: IssuedGiftCardPayload): { what: [string, string]; worth: [string, string] } =>
@@ -46,34 +71,56 @@ export const giftCardBlock = (payload: IssuedGiftCardPayload, brand: Brand): Bra
   const receiver = fullName(payload.recipient);
   const { what, worth } = cardFields(payload);
   const studio = brand.studio;
-  const contacts = [
-    ...(studio.phone === null ? [] : [contactLine("icon-phone.png", "Téléphone", studio.phone, brand)]),
-    ...(studio.email === null ? [] : [contactLine("icon-mail.png", "E-mail", studio.email, brand)]),
-    ...(studio.address === null ? [] : [contactLine("icon-pin.png", "Adresse", studio.address, brand)]),
+  const lines: [string, string, string | null][] = [
+    ["icon-phone.png", "Téléphone", studio.phone],
+    ["icon-mail.png", "E-mail", studio.email],
+    ["icon-pin.png", "Adresse", studio.address],
   ];
+  const contacts = lines
+    .flatMap(([icon, alt, text]) => (text === null ? [] : [{ icon, alt, text }]))
+    .map(({ icon, alt, text }, index) => contactLine(icon, alt, text, brand, index === 0));
+  const photo = escapeHtml(`${brand.assetsUrl}/gift-card.jpg`);
+  const notch = (side: "left" | "right"): string =>
+    `<td width="8" style="width:8px;padding:0;font-size:0;line-height:0">${img(`${brand.assetsUrl}/notch-${side}.png`, 8, 16, "")}</td>`;
   const html =
-    `<table class="gift-card" role="presentation" width="480" cellspacing="0" cellpadding="0" align="center" style="width:480px;max-width:100%;margin:0 auto;border:1px solid ${BRAND.border};border-radius:16px;border-collapse:separate;overflow:hidden">` +
-    // Top: the photo background (dimming baked in), dark fallback colour.
-    `<tr><td height="190" valign="top" bgcolor="${BRAND.dark}" background="${escapeHtml(`${brand.assetsUrl}/gift-card.jpg`)}" style="height:190px;padding:24px 28px;background-color:${BRAND.dark};background-image:url('${escapeHtml(`${brand.assetsUrl}/gift-card.jpg`)}');background-size:cover;background-position:center">` +
-    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>` +
-    `<td valign="top" style="font-family:${SANS};font-size:11px;font-weight:600;letter-spacing:.66px;text-transform:uppercase;color:${BRAND.body}">Massage by Stefania Ben</td>` +
-    `<td align="right" valign="top"><span style="display:inline-block;padding:4px 8px;border:1px solid ${BRAND.body};border-radius:8px;font-family:${SANS};font-size:11px;font-weight:600;color:${BRAND.body};white-space:nowrap">N° ${escapeHtml(oneLine(payload.serialNumber))}</span></td>` +
-    `</tr></table>` +
-    `<div style="padding:52px 0 0;font-family:${SERIF};font-size:40px;line-height:1.1;color:${BRAND.body}">Carte <span style="font-style:italic;font-weight:300;color:${BRAND.gold}">cadeau</span></div>` +
+    `<table class="gift-card" role="presentation" width="${String(CARD_WIDTH)}" cellspacing="0" cellpadding="0" align="center" style="width:${String(CARD_WIDTH)}px;max-width:100%;margin:0 auto;border-collapse:separate">` +
+    // Visual: the photo with its dark overlay baked in (#1c1914 at 80 %), 190 px.
+    `<tr><td height="190" valign="top" bgcolor="${BRAND.dark}" background="${photo}" style="height:190px;padding:24px ${String(PAD)}px;border:${LINE};border-bottom:0;border-radius:16px 16px 0 0;background-color:${BRAND.dark};background-image:url('${photo}');background-size:cover;background-position:center top">` +
+    `<table role="presentation" width="100%" height="142" cellspacing="0" cellpadding="0" style="height:142px">` +
+    `<tr><td valign="top"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>` +
+    `<td valign="middle" style="font-family:${SANS};font-size:11px;line-height:1.5;font-weight:600;letter-spacing:.66px;text-transform:uppercase;color:${BRAND.body};white-space:nowrap">Massage by Stefania Ben</td>` +
+    `<td align="right" valign="middle"><span style="display:inline-block;padding:4px 10px;border:1px solid rgba(253,253,253,.9);border-radius:8px;font-family:${SANS};font-size:11px;line-height:1.5;font-weight:600;letter-spacing:.66px;text-transform:uppercase;color:rgba(253,253,253,.9);white-space:nowrap">N° ${escapeHtml(oneLine(payload.serialNumber))}</span></td>` +
+    `</tr></table></td></tr>` +
+    // The title block sits at the bottom (justify-between in the mock-up).
+    `<tr><td valign="bottom">` +
+    `<div style="font-family:${SERIF};font-size:40px;line-height:1.2;font-weight:400;color:${BRAND.body}">Carte <span style="font-style:italic;font-weight:300;color:${BRAND.gold}">cadeau</span></div>` +
     // Without a giver's name the line is left out (owner's decision 2026-12-02).
-    (giver === null ? "" : `<div style="padding:6px 0 0;font-family:${SANS};font-size:14px;line-height:1.4;color:#b7b4b0">Un moment de détente offert par ${escapeHtml(giver)}</div>`) +
+    (giver === null ? "" : `<div style="padding:6px 0 0;font-family:${SANS};font-size:14px;line-height:1.5;letter-spacing:.14px;color:#b7b4b0">Un moment de détente offert par ${escapeHtml(giver)}</div>`) +
+    `</td></tr></table>` +
     `</td></tr>` +
-    // Details.
-    `<tr><td bgcolor="${BRAND.body}" style="padding:22px 28px;background-color:${BRAND.body}">` +
-    `${label("Bénéficiaire")}${value(receiver)}` +
-    `<div style="height:18px;line-height:18px;font-size:0">&nbsp;</div>${pair(what, worth)}` +
-    `<div style="margin:18px 0;border-top:1px solid ${BRAND.border};font-size:0;line-height:0">&nbsp;</div>` +
-    pair(["Date d’émission", formatDateFr(payload.issuedOn)], ["Valable jusqu’au", formatDateFr(payload.validUntil)]) +
+    // Details: 22 px above; 14 px below plus the notch row's upper half (8 px) = 22 px.
+    `<tr><td bgcolor="${BRAND.body}" style="padding:22px ${String(PAD)}px 14px;background-color:${BRAND.body};${SIDES}">` +
+    field(["Bénéficiaire", receiver]) +
+    gap(18) +
+    giftRow(what, worth) +
+    gap(18) +
+    `<div style="height:1px;line-height:1px;font-size:0;background-color:${BRAND.border}">&nbsp;</div>` +
+    gap(18) +
+    metaRow(["Date d’émission", formatDateFr(payload.issuedOn)], ["Valable jusqu’au", formatDateFr(payload.validUntil)]) +
     `</td></tr>` +
-    // Bottom: how to book.
-    `<tr><td bgcolor="${BRAND.panel}" style="padding:18px 28px 20px;background-color:${BRAND.panel};border-top:1px dashed ${BRAND.border}">` +
-    `<div style="font-family:${SANS};font-size:12px;font-weight:500;letter-spacing:.96px;text-transform:uppercase;color:${BRAND.terracotta}">Sur rendez-vous</div>` +
-    (contacts.length === 0 ? "" : `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:6px 0 0">${contacts.join("")}</table>`) +
+    // The dashed line with its two notches (16 px: 8 white above, 8 beige below).
+    `<tr><td style="padding:0"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>` +
+    notch("left") +
+    `<td style="padding:0;font-size:0;line-height:0">` +
+    `<div style="height:8px;line-height:8px;font-size:0;background-color:${BRAND.body}">&nbsp;</div>` +
+    `<div style="height:7px;line-height:7px;font-size:0;background-color:${BRAND.panel};border-top:1px dashed ${BRAND.border}">&nbsp;</div>` +
+    `</td>` +
+    notch("right") +
+    `</tr></table></td></tr>` +
+    // « Sur rendez-vous »: 18 px above the dashed line, of which 7 are in the notch row.
+    `<tr><td bgcolor="${BRAND.panel}" style="padding:11px ${String(PAD)}px 20px;background-color:${BRAND.panel};${SIDES};border-bottom:${LINE};border-radius:0 0 16px 16px">` +
+    `<div style="font-family:${SANS};font-size:12px;line-height:1.5;font-weight:500;letter-spacing:.96px;text-transform:uppercase;color:${BRAND.terracotta}">Sur rendez-vous</div>` +
+    (contacts.length === 0 ? "" : `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:8px 0 0">${contacts.join("")}</table>`) +
     `</td></tr></table>`;
   const text = [
     `CARTE CADEAU — N° ${oneLine(payload.serialNumber)}`,
