@@ -123,9 +123,22 @@ describe("gift card emails (Figma 1040:1748 / 1040:1824)", () => {
     expect(email.html).toContain('bgcolor="#2e2720"');
     expect(email.html).toContain("icon-phone.png");
     expect(email.html).not.toMatch(/<svg/i);
+    // Every image has its size and a text, except the decorative notches (empty alt).
     for (const tag of email.html.match(/<img [^>]*>/g) ?? []) {
-      expect(tag).toMatch(/ width="\d+" height="\d+" alt="[^"]+"/);
+      expect(tag).toMatch(tag.includes("/notch-") ? / width="8" height="16" alt=""/ : / width="\d+" height="\d+" alt="[^"]+"/);
     }
+  });
+
+  it("the card of the mock-up (1040:1747): 480 px, notches on the dashed line, the second gift field at the right", () => {
+    const email = renderIssuedGiftCardEmail(payload(), TEST_BRAND);
+    expect(email.html).toContain('class="gift-card" role="presentation" width="480"');
+    expect(email.html).toContain("https://front.example.invalid/email/notch-left.png");
+    expect(email.html).toContain("https://front.example.invalid/email/notch-right.png");
+    expect(email.html).toContain("border-top:1px dashed #d7c5aa");
+    expect(email.html).toContain("border-radius:16px 16px 0 0");
+    expect(email.html).toContain("border-radius:0 0 16px 16px");
+    // « Durée » keeps its own width at the right of the massage.
+    expect(email.html).toMatch(/<td valign="top" width="100%" style="padding:0 24px 0 0">.*Massage.*<\/td><td valign="top" style="padding:0;white-space:nowrap">.*Durée/);
   });
 
   it("to the giver, amount card", () => {
