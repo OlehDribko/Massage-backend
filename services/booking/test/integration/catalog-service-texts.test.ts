@@ -36,6 +36,8 @@ const CATALOGUE = z
 
 const rowSchema = z.object({ id: z.string(), description: z.string().nullable(), features: z.array(z.string()) });
 
+const PREMIUM_FEMMES = "0a879540-15e2-4e5a-8b8a-ab3ce30cc25e";
+
 let stack: BookingStack;
 
 const texts = async () => {
@@ -86,7 +88,9 @@ describe("catalogue texts", () => {
   it("the public catalogue serves the texts with the services", async () => {
     const list = await request(stack.app).get("/api/services").expect(200);
     const listed = z.object({ services: z.array(z.object({ id: z.string(), description: z.string().nullable(), features: z.array(z.string()) })) }).parse(list.body).services;
-    expect(listed.sort((a, b) => a.id.localeCompare(b.id))).toEqual(expectedRows());
+    // The public list has the bookable services only: « Massage premium pour
+    // femmes » is archived since migration 20261221130000_catalog_planity_prices.
+    expect(listed.sort((a, b) => a.id.localeCompare(b.id))).toEqual(expectedRows().filter((row) => row.id !== PREMIUM_FEMMES));
 
     const reflexology = TEXTS.find((service) => service.name === "Réflexologie plantaire");
     const one = await request(stack.app).get(`/api/services/${reflexology?.id ?? ""}`).expect(200);

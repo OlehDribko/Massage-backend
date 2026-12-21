@@ -15,6 +15,12 @@ const MIGRATION = readFileSync(
   "utf8",
 );
 
+// Applied after it: its changes are restored when the initial one is re-run.
+const PLANITY_PRICES = readFileSync(
+  fileURLToPath(new URL("../../prisma/migrations/20261221130000_catalog_planity_prices/migration.sql", import.meta.url)),
+  "utf8",
+);
+
 const fixtureSchema = z.array(
   z.object({ n: z.int(), id: z.uuid(), name: z.string(), durationMinutes: z.int(), priceEuros: z.int() }),
 );
@@ -41,14 +47,23 @@ const services = async () => {
   return z.array(rowSchema).parse(result.rows);
 };
 
+// Later catalogue migrations (20261221130000_catalog_planity_prices, after
+// the studio's Planity page): premium-femmes archived, the 85-minute
+// myofascial and deep tissue massages at 125 €.
+const LATER: Record<string, { priceEuros?: number; bookable?: boolean }> = {
+  "0a879540-15e2-4e5a-8b8a-ab3ce30cc25e": { bookable: false },
+  "f85a106b-7f20-4ef1-88f7-670cacee7747": { priceEuros: 125 },
+  "018a645a-7ff7-48fd-a730-894ef3b62aa5": { priceEuros: 125 },
+};
+
 const expectedRows = () =>
   EXPECTED.map((service) => ({
     id: service.id,
     name: service.name,
     durationMinutes: service.durationMinutes,
-    priceCents: service.priceEuros * 100,
+    priceCents: (LATER[service.id]?.priceEuros ?? service.priceEuros) * 100,
     currency: "EUR",
-    bookable: true,
+    bookable: LATER[service.id]?.bookable ?? true,
   })).sort((a, b) => a.id.localeCompare(b.id));
 
 beforeAll(async () => {
@@ -71,7 +86,7 @@ describe("initial catalogue", () => {
     expect(EXPECTED.find((service) => service.n === 23)).toMatchObject({ name: "Endosphères — demi-corps, une séance", durationMinutes: 45, priceEuros: 110 });
   });
 
-  it("after the migrations the database holds exactly these services: exact cents, durations, ids, bookable (texts: catalog-service-texts.test.ts)", async () => {
+  it("after the migrations the database holds exactly these services (with the later changes): exact cents, durations, ids, bookable (texts: catalog-service-texts.test.ts)", async () => {
     expect(await services()).toEqual(expectedRows());
   });
 
@@ -100,6 +115,9 @@ describe("initial catalogue", () => {
 
     await stack.db.query("migrator", MIGRATION);
     await stack.db.query("migrator", MIGRATION);
+    // The re-run brings back the initial prices; the later catalogue
+    // migration (also re-runnable) sets the current ones again.
+    await stack.db.query("migrator", PLANITY_PRICES);
 
     const all = await services();
     expect(all).toHaveLength(37);
@@ -114,10 +132,14 @@ describe("initial catalogue", () => {
     );
   });
 
-  it("the public catalogue lists all 35; a 55-minute service is booked with the server's duration and price", async () => {
+  it("the public catalogue lists the 34 bookable ones; a 55-minute service is booked with the server's duration and price", async () => {
     const list = await request(stack.app).get("/api/services").expect(200);
     const listed = z.object({ services: z.array(z.object({ id: z.string() })) }).parse(list.body).services;
-    expect(listed.map((service) => service.id).sort()).toEqual(EXPECTED.map((service) => service.id).sort());
+    expect(listed.map((service) => service.id).sort()).toEqual(
+      expectedRows()
+        .filter((service) => service.bookable)
+        .map((service) => service.id),
+    );
 
     const users = await createUsers(stack);
     await request(stack.app)
@@ -140,5 +162,16 @@ describe("initial catalogue", () => {
         endsAt: new Date(startsAt.getTime() + 55 * 60_000).toISOString(),
       },
     });
+  });
+});
+
+describe("catalogue after Planity (2026-12-21)", () => {
+  it("archives premium-femmes and sets the 85-minute myofascial and deep tissue prices; nothing else, under the calendar lock", () => {
+    expect(PLANITY_PRICES).toMatch(/^BEGIN;$/m);
+    expect(PLANITY_PRICES).toMatch(/^SELECT pg_advisory_xact_lock\(7316442001\);$/m);
+    expect(PLANITY_PRICES).toMatch(/^COMMIT;$/m);
+    const statements = PLANITY_PRICES.replace(/^--.*$/gm, "");
+    expect(statements).not.toMatch(/\b(DELETE|TRUNCATE|DROP|ALTER|INSERT)\b/i);
+    expect(statements).not.toMatch(/"Booking"/);
   });
 });
