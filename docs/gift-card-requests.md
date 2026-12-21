@@ -207,7 +207,7 @@
 |---|---|
 | `serialNumber` | Як ввів адмін (обрізаний), 1–40 символів: літери, цифри, `-`, `/`, пробіл. Унікальний без урахування регістру (`serialKey` = нижній регістр, унікальний ключ БД) → `409 GIFT_CARD_SERIAL_TAKEN` |
 | `kind` | `service`: `serviceId` (рядок `Service` = масаж + тривалість, не архівний) і знімок `serviceName`, `durationMinutes`. `amount`: `amountCents` (> 0, цілі центи) |
-| `recipient*` | Ім'я, прізвище (1–80), e-mail (нижній регістр) того, хто отримує. Обов'язкові |
+| `recipient*` | Ім'я, прізвище (1–80) того, хто отримує, — обов'язкові. E-mail (нижній регістр) — **необов'язковий** з 2026-12-21 (рішення власниці, макет адмінки «Подарункові сертифікати»: картка йде покупцю, він сам її передає). Потрібна хоча б одна адреса — покупця чи отримувача: інакше `400` на `sender.email`; у базі це стежить CHECK `GiftCard_people` (міграція `20261221120000_gift_card_recipient_email_optional`). Листи картки без адреси отримувача — окремий тип `gift_card.sent_to_giver` (лише покупцю), який попередні релізи пропускають |
 | `sender*` | Дарувальник — **необов'язковий** (рішення власниці 2026-12-02). Кожне з полів — ім'я, прізвище (1–80), e-mail — можна не вказувати; `""` і пробіли означають те саме, що відсутнє поле. `sender` відсутній, `null`, `{}` чи з порожніх рядків → дарувальника немає (`sender: null` у відповіді). E-mail може збігатися з отримувачевим |
 | | Обидва стираються через 12 місяців після `validUntil` (див. «Строк зберігання» нижче). `personalDataErasedAt` відрізняє стерті дані від анонімного дарувальника |
 | `personalDataErasedAt` | Коли імена й e-mail стерто; `NULL`, поки збережені |
@@ -224,7 +224,7 @@
 | `POST /api/admin/gift-cards` + `Idempotency-Key` | `201 { giftCard }`. Повтор з тим самим ключем і тілом → `200` + `Idempotent-Replayed: true`, нових листів немає. Той самий ключ з іншим тілом → `422 IDEMPOTENCY_KEY_REUSED`. Помилки: `400 VALIDATION_FAILED` з `errors[].field`, `404 SERVICE_NOT_FOUND`, `409 GIFT_CARD_SERIAL_TAKEN` |
 | `GET /api/admin/gift-cards?page=&pageSize=` | `200 { page, pageSize, total, giftCards }` — від новіших; пагінація як у заявок |
 | `GET /api/admin/gift-cards/:id` | `200 { giftCard }` або `404 GIFT_CARD_NOT_FOUND` |
-| `POST /api/admin/gift-cards/:id/resend` + `Idempotency-Key` `{ "to": "sender" \| "recipient" \| "both" }` | `200 { giftCard, changed }`. Повтор → `changed: false`, нових листів немає. Карта зі стертими даними — `409 GIFT_CARD_DATA_ERASED`. `to: "sender"` без e-mail дарувальника — `409 GIFT_CARD_SENDER_EMAIL_MISSING` (нічого не записано, ключ не витрачено); `both` без нього — лише лист отримувачу |
+| `POST /api/admin/gift-cards/:id/resend` + `Idempotency-Key` `{ "to": "sender" \| "recipient" \| "both" }` | `200 { giftCard, changed }`. Повтор → `changed: false`, нових листів немає. Карта зі стертими даними — `409 GIFT_CARD_DATA_ERASED`. `to: "sender"` без e-mail дарувальника — `409 GIFT_CARD_SENDER_EMAIL_MISSING` (нічого не записано, ключ не витрачено); `both` без нього — лише лист отримувачу. `to: "recipient"` без e-mail отримувача — `409 GIFT_CARD_RECIPIENT_EMAIL_MISSING`; `both` без нього — лише лист покупцю |
 
 Тіло видачі:
 ```json

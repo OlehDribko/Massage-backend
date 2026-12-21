@@ -21,11 +21,14 @@ export const ISSUED_GIFT_CARD = "gift_card.issued";
 export const SENT_GIFT_CARD = "gift_card.sent";
 /** Abonnement cards (2026-12-18); releases before it skip the type. */
 export const ABONNEMENT_GIFT_CARD = "gift_card.abonnement_sent";
-export const GIFT_CARD_EMAIL_EVENT_TYPES: readonly string[] = [ISSUED_GIFT_CARD, SENT_GIFT_CARD, ABONNEMENT_GIFT_CARD];
+/** Cards without the receiver's address, any kind (2026-12-21): to the giver only. */
+export const GIVER_ONLY_GIFT_CARD = "gift_card.sent_to_giver";
+export const GIFT_CARD_EMAIL_EVENT_TYPES: readonly string[] = [ISSUED_GIFT_CARD, SENT_GIFT_CARD, ABONNEMENT_GIFT_CARD, GIVER_ONLY_GIFT_CARD];
 const SUPPORTED_SCHEMA_VERSION = 1;
 
 const localDate = z.iso.date();
-const person = z.object({ firstName: z.string().min(1), lastName: z.string().min(1), email: z.string().min(1) });
+/** The receiver: the email is null only in gift_card.sent_to_giver. */
+const person = z.object({ firstName: z.string().min(1), lastName: z.string().min(1), email: z.string().min(1).nullable() });
 const optionalText = z.string().min(1).nullable();
 /** The giver: null when nothing was given; any field may be missing. */
 const sender = z.object({ firstName: optionalText, lastName: optionalText, email: optionalText }).nullable();
@@ -76,9 +79,11 @@ export const parseIssuedGiftCardEvent = (row: {
   const payload = parsed.data;
   const consistent =
     payload.giftCardId === row.aggregateId &&
-    // An email to the giver needs the giver's address.
-    (payload.audience === "recipient" || (payload.sender?.email ?? null) !== null) &&
-    (row.type === ABONNEMENT_GIFT_CARD) === (payload.kind === "abonnement") &&
+    // An email needs its recipient's address (the giver's or the receiver's).
+    (payload.audience === "recipient" ? payload.recipient.email !== null : (payload.sender?.email ?? null) !== null) &&
+    // Without the receiver's address: its own type, to the giver only.
+    (row.type === GIVER_ONLY_GIFT_CARD) === (payload.recipient.email === null) &&
+    (row.type === GIVER_ONLY_GIFT_CARD || (row.type === ABONNEMENT_GIFT_CARD) === (payload.kind === "abonnement")) &&
     (payload.kind === "service"
       ? payload.service !== null && payload.amountCents === null && payload.abonnement === null
       : payload.kind === "amount"
@@ -87,9 +92,9 @@ export const parseIssuedGiftCardEvent = (row: {
   return consistent ? { ok: true, payload } : { ok: false, reason: "inconsistent_payload" };
 };
 
-/** The address of this event's recipient ("" for a giver without one; never parsed as consistent). */
+/** The address of this event's recipient ("" for someone without one; never parsed as consistent). */
 export const audienceEmail = (payload: IssuedGiftCardPayload): string =>
-  (payload.audience === "sender" ? (payload.sender?.email ?? "") : payload.recipient.email).toLowerCase();
+  ((payload.audience === "sender" ? payload.sender?.email : payload.recipient.email) ?? "").toLowerCase();
 
 /** The giver's name as given (first, last or both), or null when none was given. */
 export const giverName = (payload: IssuedGiftCardPayload): string | null => {

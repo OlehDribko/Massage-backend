@@ -24,8 +24,14 @@ export const ISSUED_GIFT_CARD_EVENT = "gift_card.sent";
  * of marking the event invalid during a rolling deploy.
  */
 export const ABONNEMENT_GIFT_CARD_EVENT = "gift_card.abonnement_sent";
+/**
+ * The emails of a card without the receiver's address (2026-12-21: sent to
+ * the giver only, any kind): releases before it require that address in the
+ * payload, so they skip the type instead of marking the event invalid.
+ */
+export const GIVER_ONLY_GIFT_CARD_EVENT = "gift_card.sent_to_giver";
 /** Every event type of the card's emails (earlier releases wrote gift_card.issued). */
-export const GIFT_CARD_EMAIL_EVENT_TYPES = ["gift_card.issued", "gift_card.sent", "gift_card.abonnement_sent"];
+export const GIFT_CARD_EMAIL_EVENT_TYPES = ["gift_card.issued", "gift_card.sent", "gift_card.abonnement_sent", "gift_card.sent_to_giver"];
 export const ISSUED_GIFT_CARD_AGGREGATE = "gift_card";
 export const ISSUED_GIFT_CARD_SCHEMA_VERSION = 1;
 
@@ -41,7 +47,8 @@ export type IssuedGiftCardPayloadV1 = {
   abonnement: { name: string; sessions: number; durationMinutes: number } | null;
   /** null when no giver was given; any field may be null. */
   sender: GiftCardSender | null;
-  recipient: { firstName: string; lastName: string; email: string };
+  /** email null only in gift_card.sent_to_giver (the receiver has no address). */
+  recipient: { firstName: string; lastName: string; email: string | null };
   issuedOn: string;
   validUntil: string;
   /** Whom this email is for. */
@@ -51,19 +58,23 @@ export type IssuedGiftCardPayloadV1 = {
 };
 
 /**
- * Who gets an email for `to`: the giver and/or the receiver. The giver only
- * with an address of their own: when there is none, or it is the receiver's,
- * only the receiver's email is sent (once). `to: "sender"` without a giver's
- * address is refused before (GIFT_CARD_SENDER_EMAIL_MISSING).
+ * Who gets an email for `to`: the giver and/or the receiver, each only with
+ * an address of their own. Without the receiver's, only the giver's email is
+ * sent; without the giver's, or when it is the receiver's, only the
+ * receiver's (once). `to` naming someone without an address is refused
+ * before (GIFT_CARD_SENDER_EMAIL_MISSING, GIFT_CARD_RECIPIENT_EMAIL_MISSING).
  */
 export const audiencesFor = (card: { senderEmail: string | null; recipientEmail: string | null }, to: "sender" | "recipient" | "both"): GiftCardAudience[] => {
+  if (card.recipientEmail === null) {
+    return ["sender"];
+  }
   if (card.senderEmail === null || card.senderEmail === card.recipientEmail) {
     return ["recipient"];
   }
   return to === "both" ? ["sender", "recipient"] : [to];
 };
 
-type Person = { firstName: string; lastName: string; email: string };
+type Person = { firstName: string; lastName: string; email: string | null };
 
 /** The package of an abonnement card (snapshot); null for the other kinds. */
 export const abonnementOf = (card: GiftCard): { name: string; sessions: number; durationMinutes: number } | null =>
@@ -73,7 +84,7 @@ export const abonnementOf = (card: GiftCard): { name: string; sessions: number; 
 
 /** The giver (null when none was given) and the receiver; null once the retention purge erased them. */
 export const peopleOf = (card: GiftCard): { sender: GiftCardSender | null; recipient: Person } | null => {
-  if (card.personalDataErasedAt !== null || card.recipientFirstName === null || card.recipientLastName === null || card.recipientEmail === null) {
+  if (card.personalDataErasedAt !== null || card.recipientFirstName === null || card.recipientLastName === null) {
     return null;
   }
   const sender = { firstName: card.senderFirstName, lastName: card.senderLastName, email: card.senderEmail };
@@ -93,7 +104,8 @@ export const recordIssuedGiftCardEvents = async (
   if (people === null) {
     throw new Error("gift card personal data erased: nothing to email");
   }
-  const type = card.kind === "abonnement" ? ABONNEMENT_GIFT_CARD_EVENT : ISSUED_GIFT_CARD_EVENT;
+  const type =
+    people.recipient.email === null ? GIVER_ONLY_GIFT_CARD_EVENT : card.kind === "abonnement" ? ABONNEMENT_GIFT_CARD_EVENT : ISSUED_GIFT_CARD_EVENT;
   for (const audience of audiences) {
     const payload: IssuedGiftCardPayloadV1 = {
       giftCardId: card.id,

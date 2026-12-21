@@ -30,8 +30,6 @@ const abonnementSchema = z.strictObject({
   durationMinutes: z.int({ error: "must be a whole number of minutes" }).min(15, { error: "at least 15" }).max(240, { error: "at most 240" }),
 });
 
-const personSchema = z.strictObject({ firstName: nameSchema, lastName: nameSchema, email: emailSchema });
-
 /** Optional field: "" and blanks mean the same as a missing one (null); otherwise `schema` applies. */
 const optionalField = <T extends z.ZodType<string, string>>(schema: T) =>
   z
@@ -41,6 +39,16 @@ const optionalField = <T extends z.ZodType<string, string>>(schema: T) =>
     .optional();
 
 export type GiftCardSender = { firstName: string | null; lastName: string | null; email: string | null };
+
+/**
+ * The receiver: names required; the email optional since 2026-12-21 (the
+ * card goes to the buyer, who hands it on). "" or blanks mean none (null).
+ */
+const recipientSchema = z.strictObject({
+  firstName: nameSchema,
+  lastName: nameSchema,
+  email: optionalField(emailSchema).transform((value) => value ?? null),
+});
 
 /**
  * The giver is optional (owner's decision 2026-12-02): absent, null, {} or
@@ -57,12 +65,19 @@ const senderSchema = z
 const common = {
   serialNumber: serialNumberSchema,
   sender: senderSchema,
-  recipient: personSchema,
+  recipient: recipientSchema,
   /** Local date (Europe/Paris); default today. */
   issuedOn: localDateSchema.optional(),
   /** Default issuedOn + 6 calendar months (the last day of the month when that day does not exist). */
   validUntil: localDateSchema.optional(),
   giftCardRequestId: z.uuid({ error: "must be a gift card request id" }).optional(),
+};
+
+/** At least one address to send the card to: the giver's or the receiver's. */
+const withAnEmail = <T extends { sender: GiftCardSender | null; recipient: { email: string | null } }>(value: T, context: z.RefinementCtx): void => {
+  if ((value.sender?.email ?? null) === null && value.recipient.email === null) {
+    context.addIssue({ code: "custom", path: ["sender", "email"], message: "must be an email address (the receiver has none)" });
+  }
 };
 
 /** POST /api/admin/gift-cards. */
@@ -74,7 +89,7 @@ export const issueGiftCardSchema = z.discriminatedUnion("kind", [
     ...common,
   }),
   z.strictObject({ kind: z.literal("abonnement"), abonnement: abonnementSchema, ...common }),
-]);
+]).superRefine(withAnEmail);
 
 export type IssueGiftCardRequest = z.output<typeof issueGiftCardSchema>;
 
