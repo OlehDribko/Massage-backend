@@ -91,8 +91,21 @@ describe("request validation", () => {
     expect(issueGiftCardSchema.safeParse({ ...base, sender: { email: "not-an-email" } }).success).toBe(false);
     expect(issueGiftCardSchema.safeParse({ ...base, sender: { firstName: "x".repeat(81) } }).success).toBe(false);
     expect(issueGiftCardSchema.safeParse({ ...base, sender: { nickname: "M" } }).success).toBe(false);
-    expect(issueGiftCardSchema.safeParse({ ...base, recipient: { firstName: "Paul", lastName: "Martin", email: "" } }).success).toBe(false);
     expect(issueGiftCardSchema.safeParse({ ...base, recipient: undefined }).success).toBe(false);
+  });
+
+  it("the receiver's email is optional (2026-12-21) when the giver has one; at least one address", () => {
+    const base = { kind: "amount", amountCents: 12000, serialNumber: "CC-1", sender: { email: "Marie@Example.invalid" } };
+    for (const email of [undefined, "", "  "]) {
+      const parsed = issueGiftCardSchema.parse({ ...base, recipient: { firstName: "Paul", lastName: "Martin", email } });
+      expect(parsed.recipient, JSON.stringify(email)).toEqual({ firstName: "Paul", lastName: "Martin", email: null });
+    }
+    expect(issueGiftCardSchema.safeParse({ ...base, recipient: { firstName: "Paul", lastName: "Martin", email: "nope" } }).success).toBe(false);
+    expect(issueGiftCardSchema.safeParse({ ...base, recipient: { firstName: "", lastName: "Martin" } }).success).toBe(false);
+    // Neither address: refused on the giver's email.
+    const none = issueGiftCardSchema.safeParse({ ...base, sender: { firstName: "Marie" }, recipient: { firstName: "Paul", lastName: "Martin", email: "" } });
+    expect(none.success).toBe(false);
+    expect(none.error?.issues.map((issue) => issue.path.join("."))).toEqual(["sender.email"]);
   });
 
   it("who gets an email: both, one, or only the receiver when the addresses are the same", () => {
@@ -103,6 +116,8 @@ describe("request validation", () => {
     expect(audiencesFor({ senderEmail: "a@example.invalid", recipientEmail: "a@example.invalid" }, "sender")).toEqual(["recipient"]);
     // No giver's address: the receiver only ("sender" alone is refused by the service before).
     expect(audiencesFor({ senderEmail: null, recipientEmail: "b@example.invalid" }, "both")).toEqual(["recipient"]);
+    // No receiver's address: the giver only ("recipient" alone is refused by the service before).
+    expect(audiencesFor({ senderEmail: "a@example.invalid", recipientEmail: null }, "both")).toEqual(["sender"]);
   });
 });
 
@@ -218,5 +233,18 @@ describe("gift card emails (Figma 1040:1748 / 1040:1824)", () => {
     expect(parseIssuedGiftCardEvent({ ...sent, payload: abonnement })).toEqual({ ok: false, reason: "inconsistent_payload" });
     expect(parseIssuedGiftCardEvent({ ...aboRow, payload: payload() })).toEqual({ ok: false, reason: "inconsistent_payload" });
     expect(parseIssuedGiftCardEvent({ ...aboRow, payload: payload({ kind: "abonnement", service: null }) })).toEqual({ ok: false, reason: "inconsistent_payload" });
+    // Without the receiver's address: gift_card.sent_to_giver, any kind, to the giver only.
+    const giverRow = { ...row, type: "gift_card.sent_to_giver" };
+    const noAddress = { firstName: "Paul", lastName: "Martin", email: null };
+    expect(parseIssuedGiftCardEvent({ ...giverRow, payload: payload({ audience: "sender", recipient: noAddress }) }).ok).toBe(true);
+    expect(parseIssuedGiftCardEvent({ ...giverRow, payload: { ...abonnement, audience: "sender", recipient: noAddress } }).ok).toBe(true);
+    expect(parseIssuedGiftCardEvent({ ...giverRow, payload: payload({ audience: "recipient", recipient: noAddress }) })).toEqual({ ok: false, reason: "inconsistent_payload" });
+    expect(parseIssuedGiftCardEvent({ ...giverRow, payload: payload({ audience: "sender" }) })).toEqual({ ok: false, reason: "inconsistent_payload" });
+    expect(parseIssuedGiftCardEvent({ ...sent, payload: payload({ audience: "sender", recipient: noAddress }) })).toEqual({ ok: false, reason: "inconsistent_payload" });
+  });
+
+  it("to the buyer of a card without the receiver's address: the giver's email, ready to hand on", () => {
+    const email = renderIssuedGiftCardEmail(payload({ audience: "sender", recipient: { firstName: "Paul", lastName: "Martin", email: null } }), TEST_BRAND);
+    expect(email.subject).toBe("Votre carte cadeau pour Paul Martin est prête");
   });
 });

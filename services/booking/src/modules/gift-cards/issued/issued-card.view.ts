@@ -4,7 +4,8 @@ import { abonnementOf, peopleOf } from "./issued-card.events.js";
 import type { GiftCardSender } from "./issued-card.schema.js";
 import type { GiftCardEmails, GiftCardWithEmails } from "./issued-card.service.js";
 
-type Person = { firstName: string; lastName: string; email: string };
+/** email null when none was given (optional since 2026-12-21). */
+type Person = { firstName: string; lastName: string; email: string | null };
 
 /** An issued gift card as the admin sees it. */
 export type GiftCardView = {

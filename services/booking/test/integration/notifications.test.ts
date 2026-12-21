@@ -852,7 +852,7 @@ describe("versions of the sender: event types a process does not handle (docs/no
     countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent" o WHERE NOT EXISTS (SELECT 1 FROM "NotificationEvent" n WHERE n."eventId" = o.id)`);
 
   it("this release handles the booking events, the gift card request and the issued gift card (all three types)", () => {
-    expect([...HANDLED_EVENT_TYPES].sort()).toEqual(["booking.cancelled", "booking.created", "booking.rescheduled", "gift_card.abonnement_sent", "gift_card.issued", "gift_card.sent", "gift_card_request.created", "gift_card_request.received"]);
+    expect([...HANDLED_EVENT_TYPES].sort()).toEqual(["booking.cancelled", "booking.created", "booking.rescheduled", "gift_card.abonnement_sent", "gift_card.issued", "gift_card.sent", "gift_card.sent_to_giver", "gift_card_request.created", "gift_card_request.received"]);
   });
 
   it("the older process neither plans, claims, fails nor waits for unknown types; the newer one sends them", async () => {

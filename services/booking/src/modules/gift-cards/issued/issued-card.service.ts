@@ -245,8 +245,11 @@ export const createIssuedGiftCardService = ({
       if (request.to === "sender" && card.senderEmail === null) {
         throw new AppError(409, "No email address was given for the giver of this card", { code: "GIFT_CARD_SENDER_EMAIL_MISSING" });
       }
+      if (request.to === "recipient" && card.recipientEmail === null) {
+        throw new AppError(409, "No email address was given for the receiver of this card", { code: "GIFT_CARD_RECIPIENT_EMAIL_MISSING" });
+      }
       const current = now();
-      // "both" without a giver's address: the receiver only.
+      // "both" with one address only: that person only.
       const audiences: GiftCardAudience[] = audiencesFor(card, request.to);
       await recordIssuedGiftCardEvents(tx, card, { audiences, reason: "resent", key: `resend:${randomUUID()}`, at: current });
       await tx.giftCardWriteRequest.create({

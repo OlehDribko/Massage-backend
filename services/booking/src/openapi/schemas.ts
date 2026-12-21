@@ -466,7 +466,11 @@ export const adminGiftCardRequestListSchema = z
 
 // --- Admin issued gift cards ------------------------------------------------------
 
-const giftCardPerson = z.strictObject({ firstName: z.string(), lastName: z.string(), email: z.string() });
+const giftCardPerson = z.strictObject({
+  firstName: z.string(),
+  lastName: z.string(),
+  email: z.string().nullable().meta({ description: "null when none was given (optional since 2026-12-21)" }),
+});
 const giftCardSender = z.strictObject({ firstName: z.string().nullable(), lastName: z.string().nullable(), email: z.string().nullable() });
 const giftCardEmailState = z
   .strictObject({

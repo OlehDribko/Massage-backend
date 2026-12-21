@@ -317,6 +317,45 @@ describe("the giver is optional (owner's decision 2026-12-02)", () => {
     expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent" WHERE "aggregateId" = '${card.id}' AND payload ->> 'audience' = 'sender'`)).toBe(0);
   });
 
+  it("no receiver's address (2026-12-21): one email, to the buyer, of its own type; resend recipient is 409; neither address is 400", async () => {
+    const buyer = { firstName: "Marie", lastName: "Dupont", email: "marie@example.invalid" };
+    const created = await issue({ kind: "amount", amountCents: 12000, serialNumber: "B-1", sender: buyer, recipient: { firstName: "Paul", lastName: "Martin", email: "" } });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ giftCard: { recipient: { firstName: "Paul", lastName: "Martin", email: null }, emails: { sender: { status: "pending" }, recipient: null } } });
+    const card = cardOf(created);
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent" WHERE type = 'gift_card.sent_to_giver' AND "aggregateId" = '${card.id}'`)).toBe(1);
+
+    // An older process requires the receiver's address: it leaves the event for this one.
+    const older = createWorker({
+      prisma: database.prisma,
+      provider: fake.provider,
+      logger: createCapturingLogger().logger,
+      workerId: "worker-older",
+      studioEmail: "studio@example.invalid",
+      senderName: "Studio",
+      recipientAllowlist: null,
+      brand: TEST_BRAND,
+      tuning: DEFAULT_TUNING,
+      handledEventTypes: ["booking.created", "booking.rescheduled", "booking.cancelled", "gift_card_request.created", "gift_card_request.received", "gift_card.issued", "gift_card.sent", "gift_card.abonnement_sent"],
+      now,
+    });
+    expect(await older.tick()).toEqual({ planned: 0, handled: 0 });
+    await worker().tick();
+    expect(fake.sent.map((email) => [email.to, email.subject])).toEqual([["marie@example.invalid", "Votre carte cadeau pour Paul Martin est prête"]]);
+
+    const refused = await resend(card.id, "recipient");
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ code: "GIFT_CARD_RECIPIENT_EMAIL_MISSING" });
+    await resend(card.id, "both").expect(200);
+    expect(await countRows(stack.db, `SELECT count(*)::int AS n FROM "OutboxEvent" WHERE "aggregateId" = '${card.id}' AND payload ->> 'audience' = 'sender'`)).toBe(2);
+
+    const neither = await issue({ kind: "amount", amountCents: 12000, serialNumber: "B-2", sender: { firstName: "Marie" }, recipient: { firstName: "Paul", lastName: "Martin" } });
+    expect(neither.status).toBe(400);
+    expect(neither.body).toMatchObject({ code: "VALIDATION_FAILED", errors: [{ field: ["sender", "email"] }] });
+    // The database keeps at least one address too.
+    await expect(stack.db.query("admin", `UPDATE "GiftCard" SET "senderEmail" = NULL WHERE id = '${card.id}'`)).rejects.toThrow(/GiftCard_people/);
+  });
+
   it("versions: an event of the earlier type (gift_card.issued) is still sent and counted; an older process skips gift_card.sent", async () => {
     const card = cardOf(await issue({ kind: "amount", amountCents: 12000, serialNumber: "A-8", ...people }));
     // An older process handles only the types it knew: it plans nothing of this release's events.

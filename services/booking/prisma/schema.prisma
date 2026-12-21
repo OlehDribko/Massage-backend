@@ -663,7 +663,8 @@ model GiftCard {
   // abonnement cards: the package's name (one line, 1–120) and its number of sessions (2–50).
   abonnementName       String?
   sessions             Int?
-  // Names and emails of the giver and the receiver; erased (all null) by the
+  // Names and emails of the giver and the receiver (at least one email; the
+  // receiver's is optional since 2026-12-21); erased (all null) by the
   // retention purge 12 months after validUntil (personalDataErasedAt set).
   senderFirstName      String?
   senderLastName       String?
