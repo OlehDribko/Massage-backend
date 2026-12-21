@@ -384,6 +384,8 @@ Content-Type: application/json
 | 34 | `a587db53-7b29-4b32-adc3-15d68289cfa8` | Massage des tissus profonds | 55 | 90 (9000) |
 | 35 | `018a645a-7ff7-48fd-a730-894ef3b62aa5` | Massage des tissus profonds | 85 | 135 (13500) |
 
+**Зміни після початкового каталогу.** Міграція `20261221130000_catalog_planity_prices` (2026-12-21, за сторінкою студії на Planity): № 7 «Massage premium pour femmes» архівовано (більше не доступна для запису; наявні записи не змінюються); № 33 і № 35 (85 хв) коштують 125 € (12500). Таблиця вище — початковий стан.
+
 Перевірка — `test/integration/catalog-initial-services.test.ts` (джерело даних тесту — `test/fixtures/catalog-initial-services.json`, ціни в євро, як у погодженому переліку):
 - після міграцій у БД рівно ці 35 рядків з точними центами, тривалостями й `id`;
 - повторне виконання не дає дублікатів і не чіпає сторонніх послуг;
